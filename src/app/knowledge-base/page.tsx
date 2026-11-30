@@ -17,6 +17,7 @@ import GDriveSettingsButton from "../component/google/GDriveSettingButton";
 import DocumentPreviewPanel from "../component/google/DocumentPreviewPanel";
 import RagChatDrawer from "../component/rag/RagChatDrawer";
 import { reindexCustomerDocument } from "@/store/rag/rag";
+import { useAIAgentDialog } from "@/context/AIAgentDialogContext";
 
 const DOCUMENT_CATEGORIES = [
     "General",
@@ -81,6 +82,8 @@ export default function KnowledgeBaseManager() {
 
     const [isChatOpen, setIsChatOpen] = useState(false);
     const [reindexingId, setReindexingId] = useState<string | null>(null);
+
+    const { openAgentDialog, agents } = useAIAgentDialog();
 
     // Debounce search
     useEffect(() => {
@@ -278,10 +281,11 @@ export default function KnowledgeBaseManager() {
 
                     <button
                         type="button"
-                        onClick={() => setIsChatOpen(true)}
+                        /* onClick={() => setIsChatOpen(true)} */
+                        onClick={() => openAgentDialog("Matching")}
                         className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-primary)] bg-white px-4 py-2.5 text-sm font-semibold text-[var(--color-primary)] shadow-xs transition hover:bg-[var(--color-primary-lighter)]"
                     >
-                       <img src={"/taskbot.png"} className=" h-8 w-8 rounded-full " /> Ask AI Assistant
+                       <img src={"/taskbot.png"} className=" h-8 w-8 rounded-full " /> Ask AI Genie
                     </button>
                 </div>
             </div>

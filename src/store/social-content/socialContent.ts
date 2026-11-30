@@ -15,33 +15,24 @@ export const getRedditPosts = async (query: string) => {
   }
 }
 
-
-
-export const getFacebookPostsByQuery = async (query: string) => {
+const fetchJson = async (url: string) => {
   try {
-    const response = await fetch(API_ROUTES.SOCIALCONTENT.FACEBOOK.GET_BY_QUERY(query), { credentials: "include" });
-    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-    const data = await response.json();
+    const response = await fetch(url, { credentials: "include" });
+    const data = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(data?.message || `HTTP error! status: ${response.status}`);
     return data;
-  }
-  catch (error) {
-    console.log("SERVER ERROR: ", error)
+  } catch (error) {
+    console.log("SERVER ERROR: ", error);
     return null;
   }
-}
+};
 
-export const getFacebookPosts = async () => {
-  try {
-    const response = await fetch(API_ROUTES.SOCIALCONTENT.FACEBOOK.GET_ALL_POST, { credentials: "include" });
-    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-    const data = await response.json();
-    return data;
-  }
-  catch (error) {
-    console.log("SERVER ERROR: ", error)
-    return null;
-  }
-}
+export const getInstagramPosts = () => fetchJson(API_ROUTES.SOCIALCONTENT.INSTAGRAM.GET_ALL_POST);
+export const getFacebookPosts = () => fetchJson(API_ROUTES.SOCIALCONTENT.FACEBOOK.GET_ALL_POST);
+export const getFacebookPostsByQuery = (query: string) =>
+  fetchJson(API_ROUTES.SOCIALCONTENT.FACEBOOK.GET_BY_QUERY(query));
+
+
 
 
 export const scrapNewPosts = async (data: any) => {
@@ -65,18 +56,7 @@ export const scrapNewPosts = async (data: any) => {
 }
 
 
-export const getInstagramPosts = async () => {
-  try {
-    const response = await fetch(API_ROUTES.SOCIALCONTENT.INSTAGRAM.GET_ALL_POST, { credentials: "include" });
-    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
-    const data = await response.json();
-    return data;
-  }
-  catch (error) {
-    console.log("SERVER ERROR: ", error)
-    return null;
-  }
-}
+
 
 export const scrapNewInstaPosts = async (data: any) => {
   try {

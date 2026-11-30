@@ -138,16 +138,13 @@ export default function GDriveConnectCard() {
       {/* Header */}
       <div className="flex flex-col gap-4 sm:flex-row sm:items-center sm:justify-between">
         <div className="flex items-center gap-3.5">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary-lighter)] text-[var(--color-primary)]">
-            <svg
-              className="h-6 w-6"
-              viewBox="0 0 24 24"
-              fill="currentColor"
-              aria-hidden="true"
-            >
-              <path d="M7.71 3.5 1.15 15l3.43 6 6.55-11.5L7.71 3.5zm1.14 0 6.56 11.5h6.86L15.71 3.5H8.85zm6.29 12.5-3.43 6h11.14l-3.43-6h-4.28z" />
-            </svg>
-          </div>
+         <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary-lighter)]">
+  <img
+    src="https://www.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png"
+    alt="Google Drive"
+    className="h-7 w-7 object-contain"
+  />
+</div>
 
           <div>
             <div className="flex items-center gap-2.5">

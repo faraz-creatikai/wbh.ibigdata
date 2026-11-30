@@ -99,11 +99,12 @@ import VideoProjectWorkspace from "../component/aiagents/VideoProjectWorkspace";
 import CallDialog, { CallTarget } from "../component/popups/CallDialog";
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, isoToFlagEmoji } from "../utils/countryCodes";
 import AIGenieWorkspace from "../component/aiagents/AIGenieWorkspace";
+import { useAIAgentDialog } from "@/context/AIAgentDialogContext";
 
 
 interface DeleteAllDialogDataInterface { }
 
-interface AIAgent {
+export interface AIAgent {
   id: string
   name: string
   description: string
@@ -125,8 +126,16 @@ export default function Customer() {
   const { fetchMyAgents } = useAIAgents();
   const [agents, setAgents] = useState<AIAgent[]>([]);
   const [isAgentsLoading, setIsAgentsLoading] = useState(true);
-  const [selectedAgent, setSelectedAgent] = useState<AIAgent | null>(null);
-  const [isAIAgentsDialogOpen, setIsAIAgentDialogOpen] = useState(false);
+  /*   const [selectedAgent, setSelectedAgent] = useState<AIAgent | null>(null);
+    const [isAIAgentsDialogOpen, setIsAIAgentDialogOpen] = useState(false); */
+
+  const {
+    setSelectedAgent,
+    setIsAIAgentDialogOpen,
+    setAgents: setGlobalAgents,
+  } = useAIAgentDialog();
+
+
   /* fetch */
   const FETCH_CHUNK = 100;
   const [keywordInput, setKeywordInput] = useState("");
@@ -708,6 +717,13 @@ export default function Customer() {
     };
     loadCustomFieldValues();
   }, []);
+
+  //agents dropdown useffect 
+  useEffect(() => {
+    if (agents?.length) {
+      setGlobalAgents(agents);
+    }
+  }, [agents, setGlobalAgents]);
 
   // a field only makes sense as a dropdown if it has a reasonable, short set of values —
   // long free-text custom fields fall back to the text input instead
@@ -3365,188 +3381,7 @@ export default function Customer() {
             />
           </div>
 
-          <BottomPopup onClose={() => setIsAIAgentDialogOpen(false)} isOpen={isAIAgentsDialogOpen}>
-            {({ isMaximized, toggleMaximize }) => (
-              <div className={` flex flex-row relative overflow-hidden ${isMaximized ? "" : "rounded-t-2xl"}  h-[100%] w-full `} style={{ background: "#ffffff" }}>
 
-                {/* LEFT DARK SIDEBAR */}
-                {
-                  !isMaximized && <AIAgentSidebar
-                    selectedAgent={selectedAgent}
-                    AGENTS_TYPE_ICON={AGENTS_TYPE_ICON}
-                    onClose={() => setIsAIAgentDialogOpen(false)}
-                  />
-                }
-
-
-                {/* RIGHT WORKSPACE */}
-                <div className="flex-1 flex flex-col pb-5 w-full overflow-hidden bg-white">
-
-                  {/* ── Top strip ── */}
-                  <div
-                    className="flex items-center justify-between relative px-5 flex-shrink-0 border-b"
-                    style={{ height: "44px", background: "#f8fafc", borderColor: "#e2e8f0" }}
-                  >
-                    <div className="flex items-center gap-2.5">
-                      <span className="text-[9px] font-semibold uppercase tracking-widest" style={{ color: "#94a3b8" }}>
-                        Workspace
-                      </span>
-                      <div className="w-px h-3.5" style={{ background: "#e2e8f0" }} />
-                      {/* Live badge */}
-                      <div
-                        className="flex items-center gap-1.5 px-2 py-0.5 rounded-full"
-                        style={{
-                          background: aiLoading ? "rgba(56,189,248,0.1)" : "rgba(16,185,129,0.08)",
-                          border: `1px solid ${aiLoading ? "rgba(56,189,248,0.25)" : "rgba(16,185,129,0.2)"}`,
-                        }}
-                      >
-                        <span
-                          className="w-1.5 h-1.5 rounded-full"
-                          style={{
-                            background: aiLoading ? "#38bdf8" : "#10b981",
-                            animation: aiLoading ? "pulse 1s infinite" : "none",
-                          }}
-                        />
-                        <span
-                          className="text-[9px] font-mono font-medium flex items-center gap-1"
-                          style={{ color: aiLoading ? "#0ea5e9" : "#10b981" }}
-                        >
-                          {currentStep || "Ready"}
-                          {aiLoading && <BeatLoader size={2} color="#0ea5e9" />}
-                        </span>
-                      </div>
-                    </div>
-
-                    {/* Action buttons: maximize + close */}
-                    <div className="flex items-center gap-1 absolute top-2 right-2 z-50">
-
-                      {/* Maximize / Minimize button */}
-                      <button
-                        onClick={toggleMaximize}
-                        title={isMaximized ? "Minimize" : "Maximize"}
-                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-transparent text-[#94a3b8] hover:bg-[#e0f2fe] hover:text-[#0284c7] transition-all cursor-pointer"
-                      >
-                        {isMaximized ? (
-                          /* Minimize icon — two inward arrows */
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="4 14 10 14 10 20" />
-                            <polyline points="20 10 14 10 14 4" />
-                            <line x1="10" y1="14" x2="3" y2="21" />
-                            <line x1="21" y1="3" x2="14" y2="10" />
-                          </svg>
-                        ) : (
-                          /* Maximize icon — two outward arrows */
-                          <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                            <polyline points="15 3 21 3 21 9" />
-                            <polyline points="9 21 3 21 3 15" />
-                            <line x1="21" y1="3" x2="14" y2="10" />
-                            <line x1="3" y1="21" x2="10" y2="14" />
-                          </svg>
-                        )}
-                      </button>
-
-                      {/* Close button */}
-                      <button
-                        onClick={() => setIsAIAgentDialogOpen(false)}
-                        className="w-7 h-7 flex items-center justify-center rounded-lg bg-transparent text-[#94a3b8] hover:bg-[#fee2e2] hover:text-[#ef4444] transition-all cursor-pointer"
-                      >
-                        <IoMdClose size={18} />
-                      </button>
-                    </div>
-                  </div>
-
-                  {/* ── MATCHING AGENT ── */}
-                  {selectedAgent && selectedAgent.type === "Matching" ? (
-                  <AIGenieWorkspace agentName={selectedAgent.name} />
-
-                    /* ── FOLLOWUP AGENT ── */
-                  ) : selectedAgent && selectedAgent.type === "Followup" ? (
-                    <div className="flex-1 overflow-y-auto px-6 py-4">
-                      <FollowupAgentWorkspace data={selectedAgent} />
-                    </div>
-
-                    /* ── Qualification STATE ── */
-                  ) : selectedAgent && selectedAgent.type === "Qualification" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <QualificationAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── RECOMMEND CUSTOMER STATE ── */
-                  ) : selectedAgent && selectedAgent.type === "Recommendation" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <RecommendAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── CALLING STATE ── */
-                  ) : selectedAgent && selectedAgent.type === "Calling" ? (
-                    <div className="flex-1 overflow-y-auto px-6">
-                      <CallingAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-                  ) : selectedAgent && selectedAgent.type === "Followup" ? (
-                    <div className="flex-1 overflow-y-auto px-6 py-4">
-                      <FollowupAgentWorkspace data={selectedAgent} />
-                    </div>
-
-                    /* ── Data Mining STATE ── */
-                  ) : selectedAgent && selectedAgent.type === "Mining" ? (
-                    <div className="flex-1 overflow-hidden ">
-                      <SocialMiningAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── Error STATE ── */
-                  ) : selectedAgent && selectedAgent.type === "Social" ? (
-                    <div className="flex-1 overflow-hidden ">
-                      <SocialAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── Error STATE ── */
-                  ) : selectedAgent && selectedAgent.type === "Analytics" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <AnalyticsAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── SCRIPT AGENT ── */
-                  ) : selectedAgent && selectedAgent.type === "Script" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <ScriptAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── EMAIL  ── */
-                  ) : selectedAgent && selectedAgent.type === "Email" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <EmailCampaignAgentWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── VIDEO  ── */
-                  ) : selectedAgent && selectedAgent.type === "Video" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <VideoProjectWorkspace isOpen={isAIAgentsDialogOpen} />
-                    </div>
-
-                    /* ── ASSISTANT  ── */
-                  ) : selectedAgent && selectedAgent.type === "Assistant" ? (
-                    <div className="flex-1 overflow-hidden px-6 py-4">
-                      <WebhookAgentWorkspace isOpen={isAIAgentsDialogOpen} agent={selectedAgent} />
-                    </div>
-
-                    /* ── Error STATE ── */
-                  ) : (
-                    <div className="flex-1 flex flex-col items-center justify-center py-16 text-center px-6">
-                      <div
-                        className="w-12 h-12 rounded-2xl flex items-center justify-center mb-4"
-                        style={{ background: "#fff1f2" }}
-                      >
-                        <span className="text-xl" style={{ color: "#f43f5e" }}>!</span>
-                      </div>
-                      <p className="text-[14px] font-semibold" style={{ color: "#334155" }}>Something went wrong</p>
-                      <p className="text-[12px] mt-1" style={{ color: "#94a3b8" }}>Please try again later</p>
-                    </div>
-                  )}
-
-                </div>
-              </div>
-            )}
-          </BottomPopup>
 
           {/* TABLE */}
           <section className="flex flex-col mt-6 rounded-md">
@@ -3952,10 +3787,10 @@ export default function Customer() {
                   }}><div className="absolute top-0 left-0 z-0 h-full bg-[var(--color-primary)] w-0 group-hover:w-full transition-all duration-300"></div>
                     <span className="relative">Whatsapp</span></button>
 
-                    <Link
+                  <Link
                     href="/outreach/calling"
                     className="relative overflow-hidden py-[2px] group hover:bg-[var(--color-primary-lighter)] hover:text-white text-[var(--color-primary)] bg-[var(--color-primary-lighter)] rounded-tr-sm rounded-br-sm border-l-[3px] px-2 border-l-[var(--color-primary)] cursor-pointer"
-                   
+
                   >
                     <div className="absolute top-0 left-0 z-0 h-full bg-[var(--color-primary)] w-0 group-hover:w-full transition-all duration-300"></div>
                     <span className="relative">Voice Call</span>
@@ -4218,7 +4053,7 @@ export default function Customer() {
                                                 <Button
                                                   component="a"
                                                   /*  onClick={() => handleCall({ customerNumber: item.ContactNumber })} */
-                                                  onClick={() => handleCallClick({...item, ContactNumber: fullDialNumber})}
+                                                  onClick={() => handleCallClick({ ...item, ContactNumber: fullDialNumber })}
                                                   sx={{
                                                     backgroundColor: "#E8F5E9",
                                                     color: "var(--color-primary)",

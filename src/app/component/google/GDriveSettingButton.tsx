@@ -42,54 +42,50 @@ export default function GDriveSettingsButton() {
   return (
     <>
       {/* Header Trigger Button */}
-      <button
-        type="button"
-        onClick={() => setIsOpen(true)}
-        className={`inline-flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-xs transition ${
-          isConnected
-            ? "border-gray-200 bg-white text-gray-800 hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-lighter)]"
-            : "border-[var(--color-primary)] bg-white text-gray-800 hover:bg-[var(--color-primary-lighter)]"
-        }`}
-      >
-        {/* Status Dot */}
-        {!loading && (
-          <span
-            className={`h-2 w-2 rounded-full ${
-              isConnected ? "bg-emerald-500" : "bg-amber-300"
-            }`}
-          />
-        )}
+     <button
+  type="button"
+  onClick={() => setIsOpen(true)}
+  className={`inline-flex items-center gap-2.5 rounded-xl border px-4 py-2.5 text-sm font-medium shadow-xs transition ${
+    isConnected
+      ? "border-gray-200 bg-white text-gray-800 hover:border-[var(--color-primary)] hover:bg-[var(--color-primary-lighter)]"
+      : "border-[var(--color-primary)] bg-white text-gray-800 hover:bg-[var(--color-primary-lighter)]"
+  }`}
+>
+  {/* Google Drive Logo */}
+  <img
+    src="https://www.gstatic.com/images/branding/product/1x/drive_2020q4_48dp.png"
+    alt="Google Drive"
+    className="h-5 w-5 shrink-0 object-contain"
+  />
 
-        <span className="max-w-[180px] truncate">
-          {loading
-            ? "Checking Drive..."
-            : isConnected
-            ? statusData?.googleEmail || "Drive Connected"
-            : "Connect Google Drive"}
-        </span>
+  <span className="max-w-[180px] truncate">
+    {loading
+      ? "Checking Drive..."
+      : isConnected
+      ? statusData?.googleEmail || "Drive Connected"
+      : "Connect Google Drive"}
+  </span>
 
-        {/* Settings Gear Icon */}
-        <svg
-          className={`h-4 w-4 shrink-0 ${
-            isConnected ? "text-gray-500" : "text-gray-500"
-          }`}
-          fill="none"
-          viewBox="0 0 24 24"
-          stroke="currentColor"
-          strokeWidth={2}
-        >
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
-          />
-          <path
-            strokeLinecap="round"
-            strokeLinejoin="round"
-            d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
-          />
-        </svg>
-      </button>
+  {/* Settings Gear Icon */}
+  <svg
+    className="h-4 w-4 shrink-0 text-gray-500"
+    fill="none"
+    viewBox="0 0 24 24"
+    stroke="currentColor"
+    strokeWidth={2}
+  >
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M10.325 4.317c.426-1.756 2.924-1.756 3.35 0a1.724 1.724 0 002.573 1.066c1.543-.94 3.31.826 2.37 2.37a1.724 1.724 0 001.065 2.572c1.756.426 1.756 2.924 0 3.35a1.724 1.724 0 00-1.066 2.573c.94 1.543-.826 3.31-2.37 2.37a1.724 1.724 0 00-2.572 1.065c-.426 1.756-2.924 1.756-3.35 0a1.724 1.724 0 00-2.573-1.066c-1.543.94-3.31-.826-2.37-2.37a1.724 1.724 0 00-1.065-2.572c-1.756-.426-1.756-2.924 0-3.35a1.724 1.724 0 001.066-2.573c-.94-1.543.826-3.31 2.37-2.37.996.608 2.296.07 2.572-1.065z"
+    />
+    <path
+      strokeLinecap="round"
+      strokeLinejoin="round"
+      d="M15 12a3 3 0 11-6 0 3 3 0 016 0z"
+    />
+  </svg>
+</button>
 
       {/* Settings Popup Modal */}
       {isOpen && (

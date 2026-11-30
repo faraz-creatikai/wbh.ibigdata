@@ -41,7 +41,7 @@ interface FacebookPost {
 type SocialPost = RedditPost | FacebookPost
 
 interface Trend { keyword: string; insight: string; confidence: 'high' | 'medium' | 'low' }
-interface DemandSignal { type: string; location: string; description: string }
+interface DemandSignal { type: string; location: string | null; description: string }
 interface Opportunity { title: string; action: string }
 interface SocialInsights {
   summary: string
@@ -63,6 +63,7 @@ interface SocialData {
   posts: SocialPost[]
   pagination: SocialPagination
   insights: SocialInsights
+  warning?: string | null
 }
 
 type MsgStatus = 'fetching' | 'done' | 'error'
@@ -76,12 +77,13 @@ interface ChatMessage {
   pagination: SocialPagination
   loadingMore: boolean
   fetchedAt: Date | null
+  warning: string | null
 }
 
 type TabKey = 'posts' | 'insights' | 'signals' | 'opps'
 
 /* ═══════════════════════════════════════════════
-   SCRAPER PARAMS (new)
+   SCRAPER PARAMS
 ═══════════════════════════════════════════════ */
 export interface FacebookScraperParams {
   groupUrls: string[]
@@ -197,6 +199,12 @@ const CONF_STYLE: Record<string, { bg: string; color: string; dot: string }> = {
   low: { bg: 'rgba(100,116,139,0.08)', color: '#475569', dot: '#94a3b8' },
 }
 
+const SENTIMENT_STYLE = {
+  positive: { label: 'Positive', color: '#10b981' },
+  neutral: { label: 'Neutral', color: '#94a3b8' },
+  negative: { label: 'Negative', color: '#ef4444' },
+} as const
+
 /* ═══════════════════════════════════════════════
    HELPERS
 ═══════════════════════════════════════════════ */
@@ -208,6 +216,35 @@ const fmtDate = (iso: string) => {
   catch { return '' }
 }
 const uid = () => Math.random().toString(36).slice(2, 9)
+
+/** Guarantees every insights key exists, whatever the server sent */
+const normalizeInsights = (raw: any): SocialInsights => ({
+  summary: typeof raw?.summary === 'string' ? raw.summary : '',
+  trends: Array.isArray(raw?.trends) ? raw.trends : [],
+  demandSignals: Array.isArray(raw?.demandSignals) ? raw.demandSignals : [],
+  sentiment: {
+    positive: Number(raw?.sentiment?.positive) || 0,
+    neutral: Number(raw?.sentiment?.neutral) || 0,
+    negative: Number(raw?.sentiment?.negative) || 0,
+  },
+  opportunities: Array.isArray(raw?.opportunities) ? raw.opportunities : [],
+})
+
+/** HTML-escape for the PDF export */
+const esc = (v: unknown): string =>
+  String(v ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;')
+
+const safeUrl = (u: unknown): string => {
+  const s = String(u ?? '')
+  return /^https?:\/\//i.test(s) ? esc(s) : '#'
+}
+
+const capitalize = (s: string) => (s ? s.charAt(0).toUpperCase() + s.slice(1) : s)
 
 /* ═══════════════════════════════════════════════
    ICONS
@@ -230,6 +267,8 @@ const ExternalIcon = () => (<svg width={9} height={9} viewBox="0 0 24 24" fill="
 const TrendIcon = ({ color }: { color: string }) => (<svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polyline points="22 7 13.5 15.5 8.5 10.5 2 17" /><polyline points="16 7 22 7 22 13" /></svg>)
 const SignalIcon = ({ color }: { color: string }) => (<svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M2 20h.01M7 20v-4M12 20v-8M17 20V8M22 4v16" /></svg>)
 const ZapIcon = ({ color }: { color: string }) => (<svg width={11} height={11} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><polygon points="13 2 3 14 12 14 11 22 21 10 12 10 13 2" /></svg>)
+const MapPinIcon = ({ color = '#94a3b8', size = 9 }: { color?: string; size?: number }) => (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}><path d="M21 10c0 7-9 13-9 13s-9-6-9-13a9 9 0 0118 0z" /><circle cx="12" cy="10" r="3" /></svg>)
+const CopyIcon = ({ color = '#94a3b8', size = 10 }: { color?: string; size?: number }) => (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><rect x="9" y="9" width="13" height="13" rx="2" ry="2" /><path d="M5 15H4a2 2 0 01-2-2V4a2 2 0 012-2h9a2 2 0 012 2v1" /></svg>)
 const ChevronDownIcon = ({ color = '#94a3b8', size = 11 }: { color?: string; size?: number }) => (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2.2} strokeLinecap="round" strokeLinejoin="round"><polyline points="6 9 12 15 18 9" /></svg>)
 const SpinnerIcon = ({ size = 13, color = '#0369a1' }) => (<svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ animation: 'sm-spin .7s linear infinite', flexShrink: 0 }}><path d="M12 2v4M12 18v4M4.93 4.93l2.83 2.83M16.24 16.24l2.83 2.83M2 12h4M18 12h4M4.93 19.07l2.83-2.83M16.24 7.76l2.83-2.83" /></svg>)
 const ImageIcon = () => (<svg width={10} height={10} viewBox="0 0 24 24" fill="none" stroke="#059669" strokeWidth={2} strokeLinecap="round" strokeLinejoin="round"><rect x="3" y="3" width="18" height="18" rx="2" /><circle cx="8.5" cy="8.5" r="1.5" /><polyline points="21 15 16 10 5 21" /></svg>)
@@ -278,6 +317,22 @@ const XIcon = ({ color = '#94a3b8', size = 8 }: { color?: string; size?: number 
     <line x1="18" y1="6" x2="6" y2="18" /><line x1="6" y1="6" x2="18" y2="18" />
   </svg>
 )
+const AlertIcon = ({ color = '#b45309', size = 12 }: { color?: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none" stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round" style={{ flexShrink: 0 }}>
+    <path d="M10.29 3.86L1.82 18a2 2 0 001.71 3h16.94a2 2 0 001.71-3L13.71 3.86a2 2 0 00-3.42 0z" />
+    <line x1="12" y1="9" x2="12" y2="13" /><line x1="12" y1="17" x2="12.01" y2="17" />
+  </svg>
+)
+const SaveIcon = ({ color = 'white', size = 11 }: { color?: string; size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
+    stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
+    <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z" />
+    <polyline points="17 21 17 13 7 13 7 21" />
+    <polyline points="7 3 7 8 15 8" />
+  </svg>
+)
+
+type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
 
 /* ── Platform Brand Icons ── */
 const RedditBrandIcon = ({ size = 18 }: { size?: number }) => (
@@ -308,22 +363,31 @@ const InstagramBrandIcon = ({ size = 18 }: { size?: number }) => (
   </svg>
 )
 
-type SaveStatus = 'idle' | 'saving' | 'saved' | 'error'
-
-const SaveIcon = ({ color = 'white', size = 11 }: { color?: string; size?: number }) => (
-  <svg width={size} height={size} viewBox="0 0 24 24" fill="none"
-    stroke={color} strokeWidth={2} strokeLinecap="round" strokeLinejoin="round">
-    <path d="M19 21H5a2 2 0 01-2-2V5a2 2 0 012-2h11l5 5v11a2 2 0 01-2 2z"/>
-    <polyline points="17 21 17 13 7 13 7 21"/>
-    <polyline points="7 3 7 8 15 8"/>
-  </svg>
-)
-
 const SourceBrandIcon = ({ source, size = 18 }: { source: SourceType; size?: number }) => {
   if (source === 'reddit') return <RedditBrandIcon size={size} />
   if (source === 'instagram') return <InstagramBrandIcon size={size} />
   return <FacebookBrandIcon size={size} />
 }
+
+/* ═══════════════════════════════════════════════
+   WARNING BANNER
+═══════════════════════════════════════════════ */
+const WarningBanner = ({ message, onDismiss, onRetry }: { message: string; onDismiss: () => void; onRetry?: () => void }) => (
+  <div className="flex items-center gap-2 px-4 py-2"
+    style={{ background: 'rgba(245,158,11,0.08)', borderBottom: '1px solid rgba(245,158,11,0.2)' }}>
+    <AlertIcon />
+    <p className="flex-1 text-[10.5px] font-medium" style={{ color: '#92400e' }}>{message}</p>
+    {onRetry && (
+      <button onClick={onRetry} className="text-[10px] font-semibold px-2 py-0.5 rounded"
+        style={{ color: '#92400e', background: 'rgba(245,158,11,0.15)', border: 'none', cursor: 'pointer' }}>
+        Retry
+      </button>
+    )}
+    <button onClick={onDismiss} title="Dismiss" style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex' }}>
+      <XIcon color="#92400e" size={9} />
+    </button>
+  </div>
+)
 
 /* ═══════════════════════════════════════════════
    BADGE
@@ -337,8 +401,187 @@ const Badge = ({ label, style }: { label: string; style: { bg: string; color: st
 )
 
 /* ═══════════════════════════════════════════════
-   CHIP INPUT  (new — used for groupUrls & hashtags)
-   Allows typing a value then pressing Enter/comma to add a chip.
+   EMPTY STATE (used by insight tabs)
+═══════════════════════════════════════════════ */
+const EmptyState = ({ message, hint }: { message: string; hint?: string }) => (
+  <div className="flex flex-col items-center justify-center text-center px-6 py-10">
+    <div className="w-9 h-9 rounded-xl flex items-center justify-center mb-3" style={{ background: '#f8fafc', border: '1px solid #f1f5f9' }}>
+      <AlertIcon color="#cbd5e1" size={15} />
+    </div>
+    <p className="text-[11.5px] font-semibold text-slate-500 mb-1">{message}</p>
+    {hint && <p className="text-[10.5px] text-slate-400 max-w-[260px] leading-relaxed">{hint}</p>}
+  </div>
+)
+
+/* ═══════════════════════════════════════════════
+   SENTIMENT BAR
+═══════════════════════════════════════════════ */
+const SentimentCard = ({ sentiment }: { sentiment: SocialInsights['sentiment'] }) => {
+  const total = sentiment.positive + sentiment.neutral + sentiment.negative
+  const keys = ['positive', 'neutral', 'negative'] as const
+
+  return (
+    <div className="rounded-xl p-3.5" style={{ background: '#fafbfc', border: '1px solid #f1f5f9' }}>
+      <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-2.5">Market sentiment</p>
+      {total === 0 ? (
+        <p className="text-[10.5px] text-slate-400">No sentiment data available.</p>
+      ) : (
+        <>
+          <div className="flex h-2 rounded-full overflow-hidden mb-2.5" style={{ background: '#f1f5f9' }}>
+            {keys.map(k => {
+              const pct = (sentiment[k] / total) * 100
+              if (pct <= 0) return null
+              return (
+                <div key={k} title={`${SENTIMENT_STYLE[k].label} ${Math.round(pct)}%`}
+                  style={{ width: `${pct}%`, background: SENTIMENT_STYLE[k].color, transition: 'width 500ms ease' }} />
+              )
+            })}
+          </div>
+          <div className="flex items-center gap-4 flex-wrap">
+            {keys.map(k => (
+              <span key={k} className="flex items-center gap-1.5 text-[10.5px] text-slate-500">
+                <span className="w-2 h-2 rounded-full" style={{ background: SENTIMENT_STYLE[k].color }} />
+                {SENTIMENT_STYLE[k].label}
+                <span className="font-bold text-slate-700">{Math.round((sentiment[k] / total) * 100)}%</span>
+              </span>
+            ))}
+          </div>
+        </>
+      )}
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════
+   COPY BUTTON (for opportunities)
+═══════════════════════════════════════════════ */
+const CopyButton = ({ text }: { text: string }) => {
+  const [copied, setCopied] = useState(false)
+  const handle = async () => {
+    try {
+      await navigator.clipboard.writeText(text)
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1500)
+    } catch { /* clipboard unavailable */ }
+  }
+  return (
+    <button onClick={handle} title="Copy action"
+      className="flex items-center gap-1 text-[9.5px] font-semibold px-1.5 py-0.5 rounded transition-all active:scale-95"
+      style={{
+        background: copied ? 'rgba(5,150,105,0.08)' : 'transparent',
+        border: `1px solid ${copied ? 'rgba(5,150,105,0.25)' : '#e2e8f0'}`,
+        color: copied ? '#059669' : '#94a3b8',
+        cursor: 'pointer',
+      }}>
+      {copied ? <CheckIcon color="#059669" size={9} /> : <CopyIcon size={9} />}
+      {copied ? 'Copied' : 'Copy'}
+    </button>
+  )
+}
+
+/* ═══════════════════════════════════════════════
+   INSIGHT TABS
+═══════════════════════════════════════════════ */
+const InsightsTab = ({ insights, warning }: { insights: SocialInsights; warning: string | null }) => {
+  const hasSentiment = insights.sentiment.positive + insights.sentiment.neutral + insights.sentiment.negative > 0
+  if (insights.trends.length === 0 && !hasSentiment) {
+    return (
+      <EmptyState
+        message={warning ? 'AI insights unavailable' : 'No trends detected'}
+        hint={warning ? 'Your posts are still available in the Posts tab.' : 'Try fetching more posts or a different query.'}
+      />
+    )
+  }
+  return (
+    <div className="p-3 flex flex-col gap-2.5">
+      <SentimentCard sentiment={insights.sentiment} />
+      {insights.trends.length > 0 && (
+        <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 px-1 pt-1">Trending topics</p>
+      )}
+      {insights.trends.map((t, i) => {
+        const conf = CONF_STYLE[t.confidence] ?? CONF_STYLE.low
+        return (
+          <div key={`${t.keyword}-${i}`} className="rounded-xl px-3.5 py-3"
+            style={{ background: '#fafbfc', border: '1px solid #f1f5f9', animation: 'sm-cardstream .32s ease both', animationDelay: `${i * 45}ms` }}>
+            <div className="flex items-center gap-2 mb-1.5">
+              <TrendIcon color="#7c3aed" />
+              <p className="text-[11.5px] font-semibold text-slate-800 flex-1 min-w-0 truncate">{t.keyword}</p>
+              <Badge label={capitalize(t.confidence ?? 'low')} style={conf} />
+            </div>
+            <p className="text-[11px] leading-relaxed text-slate-500">{t.insight}</p>
+          </div>
+        )
+      })}
+    </div>
+  )
+}
+
+const SignalsTab = ({ insights, warning }: { insights: SocialInsights; warning: string | null }) => {
+  if (insights.demandSignals.length === 0) {
+    return (
+      <EmptyState
+        message={warning ? 'AI insights unavailable' : 'No demand signals found'}
+        hint={warning ? 'Your posts are still available in the Posts tab.' : 'No buying or searching intent was detected in these posts.'}
+      />
+    )
+  }
+  return (
+    <div className="p-3 flex flex-col gap-2">
+      {insights.demandSignals.map((s, i) => (
+        <div key={`${s.type}-${i}`} className="rounded-xl px-3.5 py-3"
+          style={{ background: '#fafbfc', border: '1px solid #f1f5f9', animation: 'sm-cardstream .32s ease both', animationDelay: `${i * 45}ms` }}>
+          <div className="flex items-center gap-2 mb-1.5 flex-wrap">
+            <SignalIcon color="#d97706" />
+            <Badge label={capitalize(s.type || 'signal')} style={{ bg: 'rgba(217,119,6,0.09)', color: '#92400e' }} />
+            {s.location && (
+              <span className="flex items-center gap-1 text-[10px] text-slate-400">
+                <MapPinIcon />{s.location}
+              </span>
+            )}
+          </div>
+          <p className="text-[11px] leading-relaxed text-slate-500">{s.description}</p>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+const OppsTab = ({ insights, warning }: { insights: SocialInsights; warning: string | null }) => {
+  if (insights.opportunities.length === 0) {
+    return (
+      <EmptyState
+        message={warning ? 'AI insights unavailable' : 'No opportunities identified'}
+        hint={warning ? 'Your posts are still available in the Posts tab.' : 'Nothing actionable surfaced from these posts.'}
+      />
+    )
+  }
+  return (
+    <div className="p-3 flex flex-col gap-2">
+      {insights.opportunities.map((o, i) => (
+        <div key={`${o.title}-${i}`} className="rounded-xl px-3.5 py-3"
+          style={{ background: '#fafbfc', border: '1px solid #f1f5f9', animation: 'sm-cardstream .32s ease both', animationDelay: `${i * 45}ms` }}>
+          <div className="flex items-start gap-2.5">
+            <div className="w-5 h-5 rounded-md flex items-center justify-center flex-shrink-0 text-[10px] font-bold"
+              style={{ background: 'rgba(5,150,105,0.1)', color: '#059669' }}>
+              {i + 1}
+            </div>
+            <div className="flex-1 min-w-0">
+              <div className="flex items-center gap-2 mb-1">
+                <ZapIcon color="#059669" />
+                <p className="text-[11.5px] font-semibold text-slate-800 flex-1 min-w-0">{o.title}</p>
+                <CopyButton text={`${o.title}\n${o.action}`} />
+              </div>
+              <p className="text-[11px] leading-relaxed text-slate-500">{o.action}</p>
+            </div>
+          </div>
+        </div>
+      ))}
+    </div>
+  )
+}
+
+/* ═══════════════════════════════════════════════
+   CHIP INPUT
 ═══════════════════════════════════════════════ */
 interface ChipInputProps {
   chips: string[]
@@ -346,9 +589,7 @@ interface ChipInputProps {
   placeholder: string
   color: string
   colorSoft: string
-  /** optional transform applied to each chip before adding (e.g. strip leading #) */
   normalize?: (val: string) => string
-  /** prefix shown inside each chip badge */
   prefix?: string
 }
 
@@ -377,7 +618,6 @@ const ChipInput = ({ chips, onChange, placeholder, color, colorSoft, normalize, 
     <div
       className="flex flex-wrap gap-1 px-2 py-1.5 rounded-lg min-h-[32px] items-center"
       style={{ background: '#f8fafc', border: `1px solid ${color}22`, transition: 'border-color 150ms' }}
-      onClick={() => {}}
     >
       {chips.map((chip, i) => (
         <span
@@ -409,8 +649,7 @@ const ChipInput = ({ chips, onChange, placeholder, color, colorSoft, normalize, 
 }
 
 /* ═══════════════════════════════════════════════
-   SCRAPER PARAMS PANEL  (new — Facebook & Instagram)
-   Collapsible panel shown in the toolbar for button-mode sources.
+   SCRAPER PARAMS PANELS
 ═══════════════════════════════════════════════ */
 interface FacebookParamsPanelProps {
   params: FacebookScraperParams
@@ -419,11 +658,26 @@ interface FacebookParamsPanelProps {
   colorSoft: string
 }
 
+const NumberField = ({
+  label, value, min, max, onChange, color,
+}: { label: string; value?: number; min: number; max: number; onChange: (v?: number) => void; color: string }) => (
+  <div style={{ minWidth: 72 }}>
+    <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">{label}</p>
+    <input
+      type="number"
+      min={min}
+      max={max}
+      value={value ?? ''}
+      onChange={e => onChange(e.target.value ? Number(e.target.value) : undefined)}
+      placeholder="—"
+      className="w-full px-2 py-1.5 rounded-lg text-[11px] text-slate-700 outline-none"
+      style={{ background: '#f8fafc', border: `1px solid ${color}22`, height: 32 }}
+    />
+  </div>
+)
+
 const FacebookParamsPanel = ({ params, onChange, color, colorSoft }: FacebookParamsPanelProps) => (
-  <div
-    className="flex flex-col gap-2.5 px-4 py-3"
-    style={{ background: '#fafbfc', borderBottom: '1px solid #f1f5f9' }}
-  >
+  <div className="flex flex-col gap-2.5 px-4 py-3" style={{ background: '#fafbfc', borderBottom: '1px solid #f1f5f9' }}>
     <div className="flex items-center gap-3">
       <div className="flex-1">
         <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">
@@ -437,40 +691,10 @@ const FacebookParamsPanel = ({ params, onChange, color, colorSoft }: FacebookPar
           colorSoft={colorSoft}
         />
       </div>
-      <div style={{ minWidth: 72 }}>
-        <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">Limit</p>
-        <input
-          type="number"
-          min={1}
-          max={500}
-          value={params.limit ?? ''}
-          onChange={e => onChange({ ...params, limit: e.target.value ? Number(e.target.value) : undefined })}
-          placeholder="—"
-          className="w-full px-2 py-1.5 rounded-lg text-[11px] text-slate-700 outline-none"
-          style={{
-            background: '#f8fafc',
-            border: `1px solid ${color}22`,
-            height: 32,
-          }}
-        />
-      </div>
-      <div style={{ minWidth: 72 }}>
-        <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">Days</p>
-        <input
-          type="number"
-          min={1}
-          max={365}
-          value={params.days ?? ''}
-          onChange={e => onChange({ ...params, days: e.target.value ? Number(e.target.value) : undefined })}
-          placeholder="—"
-          className="w-full px-2 py-1.5 rounded-lg text-[11px] text-slate-700 outline-none"
-          style={{
-            background: '#f8fafc',
-            border: `1px solid ${color}22`,
-            height: 32,
-          }}
-        />
-      </div>
+      <NumberField label="Limit" value={params.limit} min={1} max={500} color={color}
+        onChange={limit => onChange({ ...params, limit })} />
+      <NumberField label="Days" value={params.days} min={1} max={365} color={color}
+        onChange={days => onChange({ ...params, days })} />
     </div>
   </div>
 )
@@ -483,10 +707,7 @@ interface InstagramParamsPanelProps {
 }
 
 const InstagramParamsPanel = ({ params, onChange, color, colorSoft }: InstagramParamsPanelProps) => (
-  <div
-    className="flex flex-col gap-2.5 px-4 py-3"
-    style={{ background: '#fafbfc', borderBottom: '1px solid #f1f5f9' }}
-  >
+  <div className="flex flex-col gap-2.5 px-4 py-3" style={{ background: '#fafbfc', borderBottom: '1px solid #f1f5f9' }}>
     <div className="flex items-center gap-3">
       <div className="flex-1">
         <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">
@@ -502,40 +723,10 @@ const InstagramParamsPanel = ({ params, onChange, color, colorSoft }: InstagramP
           prefix="#"
         />
       </div>
-      <div style={{ minWidth: 72 }}>
-        <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">Limit</p>
-        <input
-          type="number"
-          min={1}
-          max={500}
-          value={params.limit ?? ''}
-          onChange={e => onChange({ ...params, limit: e.target.value ? Number(e.target.value) : undefined })}
-          placeholder="—"
-          className="w-full px-2 py-1.5 rounded-lg text-[11px] text-slate-700 outline-none"
-          style={{
-            background: '#f8fafc',
-            border: `1px solid ${color}22`,
-            height: 32,
-          }}
-        />
-      </div>
-      <div style={{ minWidth: 72 }}>
-        <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">Days</p>
-        <input
-          type="number"
-          min={1}
-          max={365}
-          value={params.days ?? ''}
-          onChange={e => onChange({ ...params, days: e.target.value ? Number(e.target.value) : undefined })}
-          placeholder="—"
-          className="w-full px-2 py-1.5 rounded-lg text-[11px] text-slate-700 outline-none"
-          style={{
-            background: '#f8fafc',
-            border: `1px solid ${color}22`,
-            height: 32,
-          }}
-        />
-      </div>
+      <NumberField label="Limit" value={params.limit} min={1} max={500} color={color}
+        onChange={limit => onChange({ ...params, limit })} />
+      <NumberField label="Days" value={params.days} min={1} max={365} color={color}
+        onChange={days => onChange({ ...params, days })} />
     </div>
   </div>
 )
@@ -555,7 +746,6 @@ const ScrapeNewDataButton = ({
   onScraped: () => void
   disabled: boolean
   scrapFn?: (data: any) => Promise<any>
-  /** Extra params forwarded to scrapFn (groupUrls, limit, hashtags, etc.) */
   scrapParams?: Record<string, any>
   label?: string
 }) => {
@@ -629,12 +819,14 @@ const ScrapeNewDataButton = ({
    MEDIA GALLERY
 ═══════════════════════════════════════════════ */
 const MediaGallery = ({ media }: { media: string[] }) => {
+  // Hooks must run before any early return
+  const [lightbox, setLightbox] = useState<string | null>(null)
+
   const imageUrls = media.filter(url =>
     /\.(jpg|jpeg|png|gif|webp)/i.test(url) || url.includes('fbcdn.net')
   )
   if (imageUrls.length === 0) return null
 
-  const [lightbox, setLightbox] = useState<string | null>(null)
   const shown = imageUrls.slice(0, 4)
   const overflow = imageUrls.length - 4
 
@@ -645,7 +837,7 @@ const MediaGallery = ({ media }: { media: string[] }) => {
         {shown.map((url, i) => (
           <div key={i} className="relative overflow-hidden max-w-[500px] max-h-[300px] rounded-lg cursor-pointer group"
             style={{ aspectRatio: '1', background: '#f1f5f9' }}
-            onClick={() => setLightbox(url)}>
+            onClick={e => { e.stopPropagation(); setLightbox(url) }}>
             <img src={url} alt={`media-${i}`}
               className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
               onError={e => { (e.target as HTMLImageElement).style.display = 'none' }} />
@@ -661,7 +853,7 @@ const MediaGallery = ({ media }: { media: string[] }) => {
       {lightbox && (
         <div className="fixed inset-0 z-50 flex items-center justify-center"
           style={{ background: 'rgba(0,0,0,0.8)' }}
-          onClick={() => setLightbox(null)}>
+          onClick={e => { e.stopPropagation(); setLightbox(null) }}>
           <img src={lightbox} alt="preview" className="max-w-[90vw] max-h-[80vh] rounded-xl object-contain" />
         </div>
       )}
@@ -773,10 +965,7 @@ const SelectionRing = ({
     }}
   >
     {(selected || alreadySaved) && (
-      <CheckIcon
-        color={alreadySaved ? '#10b981' : 'white'}
-        size={8}
-      />
+      <CheckIcon color={alreadySaved ? '#10b981' : 'white'} size={8} />
     )}
   </button>
 )
@@ -785,7 +974,7 @@ const RedditPostCard = ({
   post, index, selected, onToggle, alreadySaved,
 }: { post: RedditPost; index: number; selected: boolean; onToggle: () => void; alreadySaved: boolean }) => {
   const [expanded, setExpanded] = useState(false)
-  const hasText = post.text?.trim().length > 0
+  const hasText = (post.text ?? '').trim().length > 0
   return (
     <div
       className="rounded-xl overflow-hidden transition-all"
@@ -851,9 +1040,10 @@ const FacebookPostCard = ({
   post, index, selected, onToggle, alreadySaved,
 }: { post: FacebookPost; index: number; selected: boolean; onToggle: () => void; alreadySaved: boolean }) => {
   const [expanded, setExpanded] = useState(false)
-  const hasText = post.text?.trim().length > 0
-  const isLong = post.text?.length > 160
-  const truncText = isLong ? post.text.slice(0, 160) + '…' : post.text
+  const text = post.text ?? ''
+  const hasText = text.trim().length > 0
+  const isLong = text.length > 160
+  const truncText = isLong ? text.slice(0, 160) + '…' : text
   const avatarLetter = post.author && post.author !== 'unknown' ? post.author.charAt(0).toUpperCase() : 'F'
   const displayName = post.author && post.author !== 'unknown' ? post.author : post.authorId ?? 'Facebook User'
 
@@ -886,12 +1076,12 @@ const FacebookPostCard = ({
             <ExternalIcon />
           </a>
         </div>
-        {post.title && post.title.trim() !== post.text?.trim() && (
-          <p className="text-[11.5px] font-semibold text-slate-800 leading-snug mb-1.5 line-clamp-2">{post.title}</p>
+        {post.title && post.title.trim() !== text.trim() && (
+          <p className="text-[11.5px] font-semibold text-slate-800 leading-snug mb-1.5 sm-line-clamp">{post.title}</p>
         )}
         {hasText && (
           <p className="text-[11px] leading-relaxed text-slate-500 mb-2 whitespace-pre-line">
-            {expanded ? post.text : truncText}
+            {expanded ? text : truncText}
             {isLong && (
               <button
                 onClick={e => { e.stopPropagation(); setExpanded(v => !v) }}
@@ -902,18 +1092,18 @@ const FacebookPostCard = ({
             )}
           </p>
         )}
-        {post.hasMedia && post.media.length > 0 && <MediaGallery media={post.media} />}
+        {post.hasMedia && post.media?.length > 0 && <MediaGallery media={post.media} />}
       </div>
       <div className="flex items-center gap-3 px-3.5 py-2"
         style={{ borderTop: '0.5px solid #f1f5f9', background: '#fff' }}>
         <span className="flex items-center gap-1 text-[10px] font-semibold" style={{ color: '#1877F2' }}>
-          <GrLike />{fmtNum(post.likes)}
+          <GrLike />{fmtNum(post.likes ?? 0)}
         </span>
         <span className="flex items-center gap-0.5 text-[10px] text-slate-400">
-          <ChatBubbleIcon />{fmtNum(post.comments)}
+          <ChatBubbleIcon />{fmtNum(post.comments ?? 0)}
         </span>
         <span className="flex items-center gap-0.5 text-[10px] text-slate-400">
-          <ShareIcon />{fmtNum(post.shares)}
+          <ShareIcon />{fmtNum(post.shares ?? 0)}
         </span>
         <a href={post.url} target="_blank" rel="noopener noreferrer"
           onClick={e => e.stopPropagation()}
@@ -930,9 +1120,10 @@ const InstagramPostCard = ({
   post, index, selected, onToggle, alreadySaved,
 }: { post: FacebookPost; index: number; selected: boolean; onToggle: () => void; alreadySaved: boolean }) => {
   const [expanded, setExpanded] = useState(false)
-  const hasText = post.text?.trim().length > 0
-  const isLong = post.text?.length > 160
-  const truncText = isLong ? post.text.slice(0, 160) + '…' : post.text
+  const text = post.text ?? ''
+  const hasText = text.trim().length > 0
+  const isLong = text.length > 160
+  const truncText = isLong ? text.slice(0, 160) + '…' : text
   const avatarLetter = post.author ? post.author.charAt(0).toUpperCase() : 'I'
 
   return (
@@ -966,7 +1157,7 @@ const InstagramPostCard = ({
         </div>
         {hasText && (
           <p className="text-[11px] leading-relaxed text-slate-500 mb-2 whitespace-pre-line">
-            {expanded ? post.text : truncText}
+            {expanded ? text : truncText}
             {isLong && (
               <button
                 onClick={e => { e.stopPropagation(); setExpanded(v => !v) }}
@@ -977,15 +1168,15 @@ const InstagramPostCard = ({
             )}
           </p>
         )}
-        {post.hasMedia && post.media.length > 0 && <MediaGallery media={post.media} />}
+        {post.hasMedia && post.media?.length > 0 && <MediaGallery media={post.media} />}
       </div>
       <div className="flex items-center gap-3 px-3.5 py-2"
         style={{ borderTop: '0.5px solid #f1f5f9', background: '#fff' }}>
         <span className="flex items-center gap-1 text-[10px] font-semibold" style={{ color: '#EE2A7B' }}>
-          ♥ {fmtNum(post.likes)}
+          ♥ {fmtNum(post.likes ?? 0)}
         </span>
         <span className="flex items-center gap-0.5 text-[10px] text-slate-400">
-          <ChatBubbleIcon />{fmtNum(post.comments)}
+          <ChatBubbleIcon />{fmtNum(post.comments ?? 0)}
         </span>
         <a href={post.url} target="_blank" rel="noopener noreferrer"
           onClick={e => e.stopPropagation()}
@@ -1037,26 +1228,40 @@ const exportToCSV = (posts: SocialPost[], source: SourceType, query: string) => 
   URL.revokeObjectURL(url)
 }
 
-const exportToPDF = (posts: SocialPost[], insights: SocialInsights, source: SourceType, query: string) => {
+const exportToPDF = (posts: SocialPost[], insights: SocialInsights, source: SourceType, query: string, warning: string | null) => {
   const sourceLabel = source.charAt(0).toUpperCase() + source.slice(1)
   const dateStr = new Date().toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
   const brandColor = source === 'reddit' ? '#FF4500' : source === 'instagram' ? '#EE2A7B' : '#1877F2'
 
+  const clip = (s: unknown, n: number) => {
+    const str = String(s ?? '')
+    return str.length > n ? str.slice(0, n) + '…' : str
+  }
+
   const postRows = posts.map((p, i) => {
     if (source === 'reddit') {
       const r = p as RedditPost
-      return `<tr><td>${i + 1}</td><td>u/${r.author}</td><td>${(r.title ?? '').slice(0, 80)}${(r.title ?? '').length > 80 ? '…' : ''}</td><td style="text-align:center">${r.upvotes}</td><td style="text-align:center">${r.comments}</td><td><a href="${r.url}" style="color:${brandColor}">View ↗</a></td></tr>`
+      return `<tr><td>${i + 1}</td><td>u/${esc(r.author)}</td><td>${esc(clip(r.title, 80))}</td><td style="text-align:center">${esc(r.upvotes)}</td><td style="text-align:center">${esc(r.comments)}</td><td><a href="${safeUrl(r.url)}">View ↗</a></td></tr>`
     }
     const f = p as FacebookPost
-    const caption = (f.text ?? '').slice(0, 80) + ((f.text ?? '').length > 80 ? '…' : '')
-    return `<tr><td>${i + 1}</td><td>${f.author ?? '—'}</td><td>${caption}</td><td style="text-align:center">${f.likes}</td><td style="text-align:center">${f.comments}</td><td><a href="${f.url}" style="color:${brandColor}">View ↗</a></td></tr>`
+    return `<tr><td>${i + 1}</td><td>${esc(f.author ?? '—')}</td><td>${esc(clip(f.text, 80))}</td><td style="text-align:center">${esc(f.likes)}</td><td style="text-align:center">${esc(f.comments)}</td><td><a href="${safeUrl(f.url)}">View ↗</a></td></tr>`
   }).join('')
 
-  const trendRows = insights.trends.map(t => `<tr><td><strong>${t.keyword}</strong></td><td>${t.insight}</td><td style="text-align:center;text-transform:capitalize">${t.confidence}</td></tr>`).join('')
-  const signalRows = insights.demandSignals.map(s => `<tr><td style="text-transform:capitalize">${s.type}</td><td>${s.location}</td><td>${s.description}</td></tr>`).join('')
-  const oppRows = insights.opportunities.map((o, i) => `<tr><td>${i + 1}</td><td><strong>${o.title}</strong></td><td>${o.action}</td></tr>`).join('')
+  const trendRows = insights.trends.map(t => `<tr><td><strong>${esc(t.keyword)}</strong></td><td>${esc(t.insight)}</td><td style="text-align:center;text-transform:capitalize">${esc(t.confidence)}</td></tr>`).join('')
+  const signalRows = insights.demandSignals.map(s => `<tr><td style="text-transform:capitalize">${esc(s.type)}</td><td>${esc(s.location ?? '—')}</td><td>${esc(s.description)}</td></tr>`).join('')
+  const oppRows = insights.opportunities.map((o, i) => `<tr><td>${i + 1}</td><td><strong>${esc(o.title)}</strong></td><td>${esc(o.action)}</td></tr>`).join('')
 
-  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${sourceLabel} Social Mining Report</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1e293b;background:#fff;padding:40px;font-size:12px;line-height:1.6}.header{border-bottom:3px solid ${brandColor};padding-bottom:18px;margin-bottom:28px;display:flex;justify-content:space-between;align-items:flex-end}.header h1{font-size:22px;font-weight:700;color:${brandColor}}.header .meta{font-size:11px;color:#94a3b8;text-align:right}.summary-box{background:#f8fafc;border-left:4px solid ${brandColor};padding:14px 16px;border-radius:4px;margin-bottom:24px;font-size:12px;color:#475569;line-height:1.7}.stats-row{display:flex;gap:12px;margin-bottom:28px}.stat{flex:1;background:#f8fafc;border-radius:6px;padding:12px;text-align:center}.stat .val{font-size:20px;font-weight:700;color:${brandColor}}.stat .lbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em;margin-top:2px}h2{font-size:14px;font-weight:700;color:#1e293b;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}section{margin-bottom:28px}table{width:100%;border-collapse:collapse;font-size:11px}th{background:${brandColor};color:#fff;font-weight:600;padding:8px 10px;text-align:left}td{padding:7px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top}tr:nth-child(even) td{background:#fafbfc}a{color:${brandColor};text-decoration:none}.footer{margin-top:32px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:10px;color:#cbd5e1;text-align:center}@media print{body{padding:24px}}</style></head><body><div class="header"><div><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px">Social Mining Report</div><h1>${sourceLabel} — ${query}</h1></div><div class="meta">Generated ${dateStr}<br/>${posts.length} posts analysed</div></div><div class="summary-box">${insights.summary}</div><div class="stats-row"><div class="stat"><div class="val">${posts.length}</div><div class="lbl">Posts</div></div><div class="stat"><div class="val">${insights.trends.length}</div><div class="lbl">Trends</div></div><div class="stat"><div class="val">${insights.demandSignals.length}</div><div class="lbl">Signals</div></div><div class="stat"><div class="val">${insights.opportunities.length}</div><div class="lbl">Opportunities</div></div><div class="stat"><div class="val">${Math.round(insights.sentiment.positive * 100)}%</div><div class="lbl">Positive</div></div></div><section><h2>Posts</h2><table><thead><tr><th>#</th><th>Author</th><th>Caption</th><th>Likes</th><th>Comments</th><th>Link</th></tr></thead><tbody>${postRows}</tbody></table></section><section><h2>Trends</h2><table><thead><tr><th>Keyword</th><th>Insight</th><th>Confidence</th></tr></thead><tbody>${trendRows}</tbody></table></section><section><h2>Demand Signals</h2><table><thead><tr><th>Type</th><th>Location</th><th>Description</th></tr></thead><tbody>${signalRows}</tbody></table></section><section><h2>Opportunities</h2><table><thead><tr><th>#</th><th>Title</th><th>Recommended Action</th></tr></thead><tbody>${oppRows}</tbody></table></section><div class="footer">Social Miner · ${sourceLabel} · ${dateStr}</div><script>window.onload=()=>window.print()</script></body></html>`
+  const sentTotal = insights.sentiment.positive + insights.sentiment.neutral + insights.sentiment.negative
+  const positivePct = sentTotal > 0 ? Math.round((insights.sentiment.positive / sentTotal) * 100) : 0
+
+  const summaryBlock = insights.summary
+    ? `<div class="summary-box">${esc(insights.summary)}</div>`
+    : ''
+  const warningBlock = warning
+    ? `<div class="summary-box" style="border-left-color:#f59e0b;background:#fffbeb;color:#92400e">${esc(warning)}</div>`
+    : ''
+
+  const html = `<!DOCTYPE html><html><head><meta charset="utf-8"/><title>${esc(sourceLabel)} Social Mining Report</title><style>*{box-sizing:border-box;margin:0;padding:0}body{font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;color:#1e293b;background:#fff;padding:40px;font-size:12px;line-height:1.6}.header{border-bottom:3px solid ${brandColor};padding-bottom:18px;margin-bottom:28px;display:flex;justify-content:space-between;align-items:flex-end}.header h1{font-size:22px;font-weight:700;color:${brandColor}}.header .meta{font-size:11px;color:#94a3b8;text-align:right}.summary-box{background:#f8fafc;border-left:4px solid ${brandColor};padding:14px 16px;border-radius:4px;margin-bottom:24px;font-size:12px;color:#475569;line-height:1.7}.stats-row{display:flex;gap:12px;margin-bottom:28px}.stat{flex:1;background:#f8fafc;border-radius:6px;padding:12px;text-align:center}.stat .val{font-size:20px;font-weight:700;color:${brandColor}}.stat .lbl{font-size:10px;color:#94a3b8;text-transform:uppercase;letter-spacing:.06em;margin-top:2px}h2{font-size:14px;font-weight:700;color:#1e293b;margin-bottom:10px;padding-bottom:6px;border-bottom:1px solid #e2e8f0}section{margin-bottom:28px}table{width:100%;border-collapse:collapse;font-size:11px}th{background:${brandColor};color:#fff;font-weight:600;padding:8px 10px;text-align:left}td{padding:7px 10px;border-bottom:1px solid #f1f5f9;vertical-align:top}tr:nth-child(even) td{background:#fafbfc}a{color:${brandColor};text-decoration:none}.footer{margin-top:32px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:10px;color:#cbd5e1;text-align:center}@media print{body{padding:24px}}</style></head><body><div class="header"><div><div style="font-size:11px;color:#94a3b8;text-transform:uppercase;letter-spacing:.08em;margin-bottom:4px">Social Mining Report</div><h1>${esc(sourceLabel)} — ${esc(query)}</h1></div><div class="meta">Generated ${esc(dateStr)}<br/>${posts.length} posts analysed</div></div>${warningBlock}${summaryBlock}<div class="stats-row"><div class="stat"><div class="val">${posts.length}</div><div class="lbl">Posts</div></div><div class="stat"><div class="val">${insights.trends.length}</div><div class="lbl">Trends</div></div><div class="stat"><div class="val">${insights.demandSignals.length}</div><div class="lbl">Signals</div></div><div class="stat"><div class="val">${insights.opportunities.length}</div><div class="lbl">Opportunities</div></div><div class="stat"><div class="val">${positivePct}%</div><div class="lbl">Positive</div></div></div><section><h2>Posts</h2><table><thead><tr><th>#</th><th>Author</th><th>Caption</th><th>Likes</th><th>Comments</th><th>Link</th></tr></thead><tbody>${postRows}</tbody></table></section>${insights.trends.length ? `<section><h2>Trends</h2><table><thead><tr><th>Keyword</th><th>Insight</th><th>Confidence</th></tr></thead><tbody>${trendRows}</tbody></table></section>` : ''}${insights.demandSignals.length ? `<section><h2>Demand Signals</h2><table><thead><tr><th>Type</th><th>Location</th><th>Description</th></tr></thead><tbody>${signalRows}</tbody></table></section>` : ''}${insights.opportunities.length ? `<section><h2>Opportunities</h2><table><thead><tr><th>#</th><th>Title</th><th>Recommended Action</th></tr></thead><tbody>${oppRows}</tbody></table></section>` : ''}<div class="footer">Social Miner · ${esc(sourceLabel)} · ${esc(dateStr)}</div><script>window.onload=()=>window.print()</script></body></html>`
 
   const w = window.open('', '_blank')
   if (w) { w.document.write(html); w.document.close() }
@@ -1073,15 +1278,16 @@ const ResultsBubble = ({
   onRerun: (query: string) => void
   mode: 'query' | 'button'
   onLoadMore: (id: string) => void
-  /** Called after a successful save — parent removes these posts from the message */
   onPostsDeleted: (msgId: string, deletedUrls: string[]) => void
 }) => {
   const [activeTab, setActiveTab] = useState<TabKey>('posts')
   const [selectedUrls, setSelectedUrls] = useState<Set<string>>(new Set())
   const [saveStatus, setSaveStatus] = useState<SaveStatus>('idle')
   const [saveResult, setSaveResult] = useState<{ saved: number; duplicates: number } | null>(null)
+  const [warnDismissed, setWarnDismissed] = useState(false)
 
-  const { insights, posts, pagination, fetchedAt } = msg
+  const { insights, posts, pagination, fetchedAt, warning } = msg
+
   if (!insights) return null
 
   const allUrls = posts.map(p => (p as any).url as string)
@@ -1096,19 +1302,10 @@ const ResultsBubble = ({
   }
 
   const toggleAll = () => {
-    if (allSelected) {
-      setSelectedUrls(new Set())
-    } else {
-      setSelectedUrls(new Set(allUrls))
-    }
+    if (allSelected) setSelectedUrls(new Set())
+    else setSelectedUrls(new Set(allUrls))
   }
 
-  /* ──────────────────────────────────────────────
-     handleSave
-     After a successful save the backend removes
-     those records from the scrape collection, so
-     we mirror that by removing them from the UI.
-  ────────────────────────────────────────────── */
   const handleSave = async () => {
     if (saveStatus === 'saving' || selectedUrls.size === 0) return
     setSaveStatus('saving')
@@ -1118,9 +1315,7 @@ const ResultsBubble = ({
       setSaveStatus('saved')
       setSaveResult(result)
       const deletedUrls = Array.from(selectedUrls)
-      // Clear selection first
       setSelectedUrls(new Set())
-      // Remove deleted posts from parent message state
       onPostsDeleted(msg.id, deletedUrls)
       setTimeout(() => { setSaveStatus('idle'); setSaveResult(null) }, 3000)
     } else {
@@ -1128,9 +1323,6 @@ const ResultsBubble = ({
       setTimeout(() => setSaveStatus('idle'), 2500)
     }
   }
-
-  const { positive, neutral, negative } = insights.sentiment
-  const sentTotal = positive + neutral + negative || 1
 
   const tabCount = (key: TabKey) => {
     if (key === 'posts') return posts.length
@@ -1168,7 +1360,9 @@ const ResultsBubble = ({
 
         {/* ── Header ── */}
         <div className="px-4 py-3 border-b" style={{ borderColor: '#f8fafc' }}>
-          <p className="text-[11.5px] leading-relaxed text-slate-600 mb-2.5 max-w-[1000px]">{insights.summary}</p>
+          {insights.summary && (
+            <p className="text-[11.5px] leading-relaxed text-slate-600 mb-2.5 max-w-[1000px]">{insights.summary}</p>
+          )}
           <div className="flex items-center gap-3 flex-wrap">
             {[
               { v: `${posts.length} posts`, c: '#0369a1' },
@@ -1185,7 +1379,7 @@ const ResultsBubble = ({
                 style={{ background: 'none', border: '1px solid rgba(5,150,105,0.2)', cursor: 'pointer', color: '#059669' }}>
                 <CsvIcon color="#059669" size={10} /> CSV
               </button>
-              <button onClick={() => exportToPDF(posts, insights, cfg.id, msg.query)}
+              <button onClick={() => exportToPDF(posts, insights, cfg.id, msg.query, warning)}
                 title="Export PDF"
                 className="flex items-center gap-1 px-2 py-1 rounded-md text-[9.5px] font-semibold transition-all hover:bg-red-50 active:scale-95"
                 style={{ background: 'none', border: '1px solid rgba(220,38,38,0.2)', cursor: 'pointer', color: '#dc2626' }}>
@@ -1199,6 +1393,11 @@ const ResultsBubble = ({
             </div>
           </div>
         </div>
+
+        {/* ── AI warning ── */}
+        {warning && !warnDismissed && (
+          <WarningBanner message={warning} onDismiss={() => setWarnDismissed(true)} onRetry={() => onRerun(msg.query)} />
+        )}
 
         {/* ── Tabs ── */}
         <div className="flex" style={{ borderBottom: '1px solid #f8fafc' }}>
@@ -1229,7 +1428,7 @@ const ResultsBubble = ({
         <div className="overflow-y-auto" style={{ maxHeight: 450, scrollbarWidth: 'thin', scrollbarColor: '#e2e8f0 transparent' }}>
           {activeTab === 'posts' && (
             <div className="flex flex-col">
-              {/* ── Selection toolbar ── */}
+              {/* Selection toolbar */}
               <div className="sticky top-0 z-10 flex items-center gap-2 px-3.5 py-2"
                 style={{ background: 'rgba(248,250,252,0.95)', backdropFilter: 'blur(6px)', borderBottom: '1px solid #f1f5f9' }}>
                 <button
@@ -1249,9 +1448,7 @@ const ResultsBubble = ({
                 </button>
 
                 <span className="text-[9.5px] text-slate-400">
-                  {selectedUrls.size > 0
-                    ? `${selectedUrls.size} selected`
-                    : `Click posts to select`}
+                  {selectedUrls.size > 0 ? `${selectedUrls.size} selected` : `Click posts to select`}
                 </span>
 
                 <div className="ml-auto">
@@ -1279,7 +1476,7 @@ const ResultsBubble = ({
                 </div>
               </div>
 
-              {/* ── Post list ── */}
+              {/* Post list */}
               <div className="p-3 flex flex-col gap-2">
                 {posts.length === 0 ? (
                   <p className="text-center text-[11px] text-slate-400 py-6">
@@ -1329,9 +1526,9 @@ const ResultsBubble = ({
             </div>
           )}
 
-          {activeTab === 'insights' && ( /* ... your existing insights tab JSX ... */ <></> )}
-          {activeTab === 'signals'  && ( /* ... your existing signals tab JSX ...  */ <></> )}
-          {activeTab === 'opps'     && ( /* ... your existing opps tab JSX ...     */ <></> )}
+          {activeTab === 'insights' && <InsightsTab insights={insights} warning={warning} />}
+          {activeTab === 'signals' && <SignalsTab insights={insights} warning={warning} />}
+          {activeTab === 'opps' && <OppsTab insights={insights} warning={warning} />}
         </div>
       </div>
     </div>
@@ -1444,7 +1641,7 @@ const WelcomeScreenButton = ({
 )
 
 /* ═══════════════════════════════════════════════
-   PROMPT BAR  (Reddit / query mode only)
+   PROMPT BAR (Reddit / query mode only)
 ═══════════════════════════════════════════════ */
 const PromptBar = ({
   value, onChange, onSubmit, disabled, placeholder,
@@ -1485,7 +1682,7 @@ const PromptBar = ({
 }
 
 /* ═══════════════════════════════════════════════
-   FETCH BAR  (Facebook/Instagram / button mode)
+   FETCH BAR (Facebook/Instagram / button mode)
 ═══════════════════════════════════════════════ */
 const FetchBar = ({
   onFetch,
@@ -1595,9 +1792,9 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
         setMessages(prev => prev.map(m => {
           if (m.id !== msgId) return m
           const old = m.insights
-          const next = result.insights
-          const merged = old && next ? {
-            summary:       old.summary,
+          const next = normalizeInsights(result.insights)
+          const merged: SocialInsights = old ? {
+            summary:       old.summary || next.summary,
             trends:        [...old.trends,        ...next.trends],
             demandSignals: [...old.demandSignals, ...next.demandSignals],
             opportunities: [...old.opportunities, ...next.opportunities],
@@ -1606,12 +1803,13 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
               neutral:  old.sentiment.neutral  + next.sentiment.neutral,
               negative: old.sentiment.negative + next.sentiment.negative,
             },
-          } : old ?? next
+          } : next
           return {
             ...m,
             posts:       [...m.posts, ...(result.posts ?? [])],
             pagination:  result.pagination ?? m.pagination,
             insights:    merged,
+            warning:     result.warning ?? m.warning,
             loadingMore: false,
           }
         }))
@@ -1634,6 +1832,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
       pagination: { datasetId: '', count: 0 },
       loadingMore: false,
       fetchedAt: null,
+      warning: null,
     }
     setMessages(prev => [...prev, newMsg])
 
@@ -1660,8 +1859,9 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
         updateMsg(id, {
           status: 'done',
           posts: result.posts ?? [],
-          insights: result.insights ?? null,
+          insights: normalizeInsights(result.insights),
           pagination: result.pagination ?? { datasetId: '', count: 0 },
+          warning: result.warning ?? null,
           fetchedAt: now,
         })
         setLastFetchedAt(now)
@@ -1713,12 +1913,9 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
   return (
     <div className="flex flex-col h-full overflow-hidden" style={{ background: '#f8fafc' }}>
 
-      {/* ════════════════════════════════════
-          Facebook / Instagram toolbar
-      ════════════════════════════════════ */}
+      {/* Facebook / Instagram toolbar */}
       {isButtonMode && (
         <div>
-          {/* ── Main toolbar row ── */}
           <div
             className="flex-shrink-0 flex items-center justify-between px-4"
             style={{
@@ -1738,7 +1935,6 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
               </span>
             </div>
             <div className="flex items-center gap-2">
-              {/* Params toggle */}
               <button
                 onClick={() => setShowParams(v => !v)}
                 title="Configure scrape parameters"
@@ -1767,7 +1963,6 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
             </div>
           </div>
 
-          {/* ── Collapsible params panel ── */}
           <div style={{
             maxHeight: showParams ? 140 : 0,
             overflow: 'hidden',
@@ -1793,9 +1988,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
         </div>
       )}
 
-      {/* ════════════════════════════════════
-          Scroll area
-      ════════════════════════════════════ */}
+      {/* Scroll area */}
       <div
         ref={scrollRef}
         className="flex-1 overflow-y-auto"
@@ -1812,7 +2005,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
             {messages.map(msg => (
               <div key={msg.id} className="flex flex-col gap-3">
 
-                {/* ── User bubble ── */}
+                {/* User bubble */}
                 <div className="flex justify-end">
                   <div
                     className="max-w-[78%] px-4 py-2.5 rounded-2xl rounded-br-sm text-[12px] text-white leading-relaxed flex items-center gap-2"
@@ -1869,9 +2062,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
         )}
       </div>
 
-      {/* ════════════════════════════════════
-          Bottom bar
-      ════════════════════════════════════ */}
+      {/* Bottom bar */}
       {mode === 'query' ? (
         <PromptBar
           value={inputQuery}

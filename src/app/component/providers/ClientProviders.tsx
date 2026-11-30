@@ -8,6 +8,7 @@ import { CustomerImportProvider } from "@/context/CustomerImportContext";
 import { ContactImportProvider } from "@/context/ContactImportContext";
 import { CustomerFieldLabelProvider } from "@/context/customer/CustomerFieldLabelContext";
 import { ThemeProviderCustom } from "@/context/ThemeContext";
+import { AIAgentDialogProvider } from "@/context/AIAgentDialogContext";
 
 export default function ClientProviders({ children }: { children: ReactNode }) {
   return (
@@ -16,7 +17,9 @@ export default function ClientProviders({ children }: { children: ReactNode }) {
         <CustomerImportProvider>
           <ContactImportProvider>
             <CustomerFieldLabelProvider>
+              <AIAgentDialogProvider>
               <ThemeProvider theme={theme}>{children}</ThemeProvider>
+              </AIAgentDialogProvider>
             </CustomerFieldLabelProvider>
           </ContactImportProvider>
         </CustomerImportProvider>
