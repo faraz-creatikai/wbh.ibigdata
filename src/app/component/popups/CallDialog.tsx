@@ -105,6 +105,60 @@ let scriptsCache: SalesScript[] | null = null;
 const TRANSITION_MS = 320;
 
 /* ------------------------------------------------------------------ */
+/* CHANNEL OPTION (row on mobile, card on desktop)                     */
+/* ------------------------------------------------------------------ */
+
+const CHANNEL_CLASS =
+  "group relative flex items-center gap-3.5 rounded-2xl border border-gray-200 bg-white p-3.5 text-left shadow-sm " +
+  "transition-all duration-200 hover:border-gray-300 hover:shadow-md active:scale-[0.99] cursor-pointer " +
+  "sm:flex-col sm:items-stretch sm:justify-between sm:gap-0 sm:rounded-3xl sm:p-5 sm:hover:-translate-y-0.5 " +
+  "motion-reduce:transition-none motion-reduce:transform-none " +
+  "focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-primary)] focus-visible:ring-offset-2";
+
+function ChannelBody({
+  tile,
+  tileClass,
+  title,
+  description,
+  tag,
+}: {
+  tile: React.ReactNode;
+  tileClass: string;
+  title: string;
+  description: string;
+  tag: string;
+}) {
+  return (
+    <>
+      <span
+        className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl text-white sm:h-14 sm:w-14 ${tileClass}`}
+      >
+        {tile}
+      </span>
+
+      <span className="min-w-0 flex-1 sm:mt-6 sm:flex-none">
+        <span className="block text-[15px] font-extrabold leading-tight text-gray-900 sm:text-lg">{title}</span>
+        <span className="mt-0.5 block text-xs leading-snug text-gray-500 sm:mt-1 sm:text-sm">{description}</span>
+      </span>
+
+      {/* Mobile: simple chevron */}
+      <ChevronRight
+        size={18}
+        className="shrink-0 text-gray-300 transition-transform group-hover:translate-x-0.5 sm:hidden"
+      />
+
+      {/* Desktop: tag + round arrow button */}
+      <span className="hidden items-center justify-between border-t border-gray-100 pt-3 sm:mt-5 sm:flex">
+        <span className="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-bold text-gray-600">{tag}</span>
+        <span className="flex h-8 w-8 items-center justify-center rounded-full bg-gray-100 text-gray-500 transition-colors group-hover:bg-gray-900 group-hover:text-white">
+          <ChevronRight size={16} />
+        </span>
+      </span>
+    </>
+  );
+}
+
+/* ------------------------------------------------------------------ */
 /* COMPONENT                                                           */
 /* ------------------------------------------------------------------ */
 
@@ -263,18 +317,23 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
         role="dialog"
         aria-modal="true"
         aria-label={`Call ${target.name || target.phone}`}
-        className="relative flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:h-[min(92dvh,780px)] sm:max-w-4xl sm:rounded-3xl animate-in slide-in-from-bottom-10 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-300"
+        // The dialog is a short sheet while choosing, and grows when the AI setup opens.
+        className={`relative flex w-full flex-col overflow-hidden rounded-t-3xl bg-white shadow-2xl transition-[height] duration-300 motion-reduce:transition-none sm:max-w-3xl sm:rounded-3xl animate-in slide-in-from-bottom-10 sm:slide-in-from-bottom-0 sm:zoom-in-95 ${
+          step === "choose"
+            ? "h-[min(96dvh,430px)] sm:h-[min(92dvh,470px)]"
+            : "h-[96dvh] sm:h-[min(92dvh,780px)]"
+        }`}
       >
         {/* Shared header: who we're calling */}
-        <header className="flex shrink-0 items-center gap-2.5 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-5 sm:py-4">
-          <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary-lighter)] text-sm font-extrabold text-[var(--color-primary)] sm:h-12 sm:w-12 sm:text-base">
+        <header className="flex shrink-0 items-center gap-3 border-b border-gray-100 px-4 py-3 sm:gap-4 sm:px-6 sm:py-4">
+          <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-sm font-extrabold text-white shadow-sm sm:h-12 sm:w-12 sm:text-base">
             {initialsOf(target.name)}
           </span>
           <div className="min-w-0 flex-1">
             <h2 className="truncate text-base font-extrabold leading-tight text-gray-900 sm:text-lg">
               {target.name || "Unknown customer"}
             </h2>
-            <p className="truncate text-xs font-medium tabular-nums text-gray-500 sm:text-sm">
+            <p className="mt-0.5 truncate text-xs font-medium tabular-nums text-gray-500 sm:text-sm">
               {target.phone || "No number"}
             </p>
           </div>
@@ -298,11 +357,16 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
             }}
           >
             {/* ============ PANEL 1: choose how to call ============ */}
-            <div ref={choosePanelRef} className="flex h-full w-1/2 flex-col px-3 pb-3 pt-3 sm:px-5 sm:pb-5 sm:pt-4">
-              <p className="mb-2 text-sm text-gray-500 sm:mb-3">How do you want to call {firstName}?</p>
+            <div
+              ref={choosePanelRef}
+              className="flex h-full w-1/2 flex-col bg-gray-50/70 px-4 pb-[max(1rem,env(safe-area-inset-bottom))] pt-4 sm:px-6 sm:pb-6 sm:pt-5"
+            >
+              <h3 className="mb-3 text-base font-extrabold text-gray-900 sm:mb-4 sm:text-lg">
+                How do you want to call {firstName}?
+              </h3>
 
-              {/* Mobile: compact rows. Desktop: three big cards. */}
-              <div className="flex flex-col gap-2 sm:grid sm:flex-1 sm:grid-cols-3 sm:gap-4">
+              {/* Mobile: list rows. Desktop: three cards. */}
+              <div className="flex flex-col gap-2.5 sm:grid sm:flex-1 sm:grid-cols-3 sm:gap-4">
                 {/* Manual */}
                 <a
                   href={getTelHref(target.phone)}
@@ -314,48 +378,18 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
                     }
                     setTimeout(onClose, 200); // let the phone dialer open first, then close the dialog
                   }}
-                  className="group flex items-center gap-3 rounded-2xl bg-emerald-600 p-3 text-left text-white shadow-md transition-all hover:bg-emerald-700 active:scale-[0.985] sm:flex-col sm:items-stretch sm:justify-between sm:rounded-3xl sm:p-5 cursor-pointer"
+                  className={CHANNEL_CLASS}
                 >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 sm:h-14 sm:w-14 sm:rounded-2xl">
-                    <PhoneCall size={22} />
-                  </span>
-                  <span className="flex min-w-0 flex-1 items-end justify-between gap-2">
-                    <span className="min-w-0">
-                      <span className="block text-base font-extrabold sm:text-lg">Manual call</span>
-                      <span className="mt-0.5 block text-xs text-white/80 sm:text-sm">
-                        Open the dialer and talk to {firstName} yourself.
-                      </span>
-                    </span>
-                    <ChevronRight
-                      size={20}
-                      className="mb-1 hidden shrink-0 text-white/60 transition-transform group-hover:translate-x-0.5 sm:block"
-                    />
-                  </span>
+                  <ChannelBody
+                    tile={<PhoneCall size={22} />}
+                    tileClass="bg-gray-900"
+                    title="Manual call"
+                    description={`Open your dialer and call ${firstName} yourself.`}
+                    tag="Phone dialer"
+                  />
                 </a>
 
-                {/* AI */}
-                <button
-                  onClick={handleOpenAI}
-                  className="group flex items-center gap-3 rounded-2xl bg-[var(--color-primary)] p-3 text-left text-white shadow-md transition-all hover:opacity-95 active:scale-[0.985] sm:flex-col sm:items-stretch sm:justify-between sm:rounded-3xl sm:p-5 cursor-pointer"
-                >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/15 sm:h-14 sm:w-14 sm:rounded-2xl">
-                    <img src="/taskbot.png" alt="" className="h-8 w-8 sm:h-10 sm:w-10" />
-                  </span>
-                  <span className="flex min-w-0 flex-1 items-end justify-between gap-2">
-                    <span className="min-w-0">
-                      <span className="block text-base font-extrabold sm:text-lg">AI calling agent</span>
-                      <span className="mt-0.5 block text-xs text-white/75 sm:text-sm">
-                        Send an agent with a saved script or a short goal.
-                      </span>
-                    </span>
-                    <ChevronRight
-                      size={20}
-                      className="mb-1 hidden shrink-0 text-white/60 transition-transform group-hover:translate-x-0.5 sm:block"
-                    />
-                  </span>
-                </button>
-
-                {/* WhatsApp */}
+                {/* WhatsApp (opens the chat; WhatsApp has no link that starts a call directly) */}
                 <a
                   href={waHref}
                   target="_blank"
@@ -368,24 +402,27 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
                     }
                     setTimeout(onClose, 200);
                   }}
-                  className="group flex items-center gap-3 rounded-2xl bg-[#25D366] p-3 text-left text-white shadow-md transition-all hover:bg-[#1ebe5b] active:scale-[0.985] sm:flex-col sm:items-stretch sm:justify-between sm:rounded-3xl sm:p-5 cursor-pointer"
+                  className={CHANNEL_CLASS}
                 >
-                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/20 sm:h-14 sm:w-14 sm:rounded-2xl">
-                    <MessageCircle size={22} />
-                  </span>
-                  <span className="flex min-w-0 flex-1 items-end justify-between gap-2">
-                    <span className="min-w-0">
-                      <span className="block text-base font-extrabold sm:text-lg">WhatsApp call</span>
-                      <span className="mt-0.5 block text-xs text-white/85 sm:text-sm">
-                        Open WhatsApp with {firstName}, then tap the call icon.
-                      </span>
-                    </span>
-                    <ChevronRight
-                      size={20}
-                      className="mb-1 hidden shrink-0 text-white/60 transition-transform group-hover:translate-x-0.5 sm:block"
-                    />
-                  </span>
+                  <ChannelBody
+                    tile={<MessageCircle size={22} />}
+                    tileClass="bg-[#25D366]"
+                    title="WhatsApp"
+                    description="Open the chat, then tap the call icon."
+                    tag="Opens chat"
+                  />
                 </a>
+
+                {/* AI */}
+                <button onClick={handleOpenAI} className={CHANNEL_CLASS}>
+                  <ChannelBody
+                    tile={<img src="/taskbot.png" alt="" className="h-8 w-8 sm:h-9 sm:w-9" />}
+                    tileClass="bg-[var(--color-primary)]"
+                    title="AI calling agent"
+                    description={`An agent calls ${firstName} with a saved script or a short goal.`}
+                    tag="Automated"
+                  />
+                </button>
               </div>
             </div>
 
