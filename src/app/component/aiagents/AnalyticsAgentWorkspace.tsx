@@ -1162,7 +1162,7 @@ const AnalyticsAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
                 <path d="M21 21l-4.35-4.35M17 11A6 6 0 115 11a6 6 0 0112 0z" />
               </svg>
             </div>
-            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Data Mining</span>
+            <span className="text-[10px] font-bold uppercase tracking-widest text-slate-500">Data Analytics</span>
           </div>
           <div className="flex items-center gap-2 rounded-lg px-2.5 py-2"
             style={

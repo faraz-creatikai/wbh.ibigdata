@@ -1,6 +1,8 @@
 "use client"
+import { getApifyConfigs } from '@/store/apify/apify'
 import { getRedditPosts, getFacebookPosts, scrapNewPosts, scrapNewInstaPosts, getInstagramPosts, saveLeadsToDB } from '@/store/social-content/socialContent'
-import React, { useEffect, useRef, useState, useCallback, KeyboardEvent } from 'react'
+import Link from 'next/link'
+import React, { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { GrLike } from 'react-icons/gr'
 
 /* ═══════════════════════════════════════════════
@@ -377,11 +379,22 @@ const WarningBanner = ({ message, onDismiss, onRetry }: { message: string; onDis
     style={{ background: 'rgba(245,158,11,0.08)', borderBottom: '1px solid rgba(245,158,11,0.2)' }}>
     <AlertIcon />
     <p className="flex-1 text-[10.5px] font-medium" style={{ color: '#92400e' }}>{message}</p>
-    {onRetry && (
+    {/* {onRetry && (
       <button onClick={onRetry} className="text-[10px] font-semibold px-2 py-0.5 rounded"
         style={{ color: '#92400e', background: 'rgba(245,158,11,0.15)', border: 'none', cursor: 'pointer' }}>
         Retry
       </button>
+    )} */}
+    {onRetry && (
+      <Link
+        href="/configuration/ai"
+        onClick={() => {
+          document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))
+        }}
+        className="text-[10px] font-semibold px-2 py-0.5 rounded"
+        style={{ color: '#92400e', background: 'rgba(245,158,11,0.15)', border: 'none', cursor: 'pointer' }}>
+        Change Config
+      </Link>
     )}
     <button onClick={onDismiss} title="Dismiss" style={{ background: 'none', border: 'none', cursor: 'pointer', display: 'flex' }}>
       <XIcon color="#92400e" size={9} />
@@ -742,17 +755,22 @@ const ScrapeNewDataButton = ({
   scrapFn = scrapNewPosts,
   scrapParams = {},
   label = 'Scrape New Data',
+  blocked,
+  onBlocked
 }: {
   onScraped: () => void
   disabled: boolean
   scrapFn?: (data: any) => Promise<any>
   scrapParams?: Record<string, any>
   label?: string
+  blocked?: boolean
+  onBlocked?: () => void
 }) => {
   const [status, setStatus] = useState<ScrapeStatus>('idle')
 
   const handleClick = async () => {
     if (status === 'scraping' || disabled) return
+    if (blocked) { onBlocked?.(); return }
     setStatus('scraping')
     try {
       const result = await scrapFn(scrapParams)
@@ -779,12 +797,15 @@ const ScrapeNewDataButton = ({
       ? 'linear-gradient(135deg,#dc2626,#ef4444)'
       : isScraping
         ? 'linear-gradient(135deg,#1d4ed8,#7c3aed)'
-        : 'linear-gradient(135deg,#1877F2,#7c3aed)'
+        : blocked
+          ? 'linear-gradient(135deg,#f59e0b,#d97706)'
+          : 'linear-gradient(135deg,#1877F2,#7c3aed)'
 
   const displayLabel = isDone ? 'Synced!'
     : isError ? 'Failed — Retry?'
       : isScraping ? 'Scraping…'
-        : label
+        : blocked ? 'Setup Apify first'
+          : label
 
   return (
     <button
@@ -1346,8 +1367,8 @@ const ResultsBubble = ({
   const saveLabel = isSaved
     ? saveResult ? `Saved ${saveResult.saved}${saveResult.duplicates > 0 ? ` · ${saveResult.duplicates} dupes skipped` : ''}` : 'Saved!'
     : isError ? 'Save failed'
-    : isSaving ? 'Saving…'
-    : `Save ${selectedUrls.size} lead${selectedUrls.size !== 1 ? 's' : ''}`
+      : isSaving ? 'Saving…'
+        : `Save ${selectedUrls.size} lead${selectedUrls.size !== 1 ? 's' : ''}`
 
   return (
     <div className="flex gap-3" style={{ animation: 'sm-fadein .4s ease both' }}>
@@ -1742,6 +1763,93 @@ interface ScraperWorkspaceProps {
 
 const BUTTON_MODE_LABEL = 'All Posts'
 
+/* ═══════════════════════════════════════════════
+   APIFY SETUP REQUIRED MODAL
+═══════════════════════════════════════════════ */
+const ApifySetupModal = ({
+  state, color, onClose,
+}: { state: 'none' | 'disabled'; color: string; onClose: () => void }) => {
+  const steps = [
+    { n: 1, title: 'Create an Apify account', text: 'Free to start at apify.com' },
+    { n: 2, title: 'Copy your API token', text: 'Console → Settings → API & Integrations' },
+    { n: 3, title: 'Paste it in configuration', text: 'It is stored encrypted, never shown again' },
+  ]
+  return (
+    <div className="absolute inset-0 z-30 flex items-center justify-center p-4"
+      style={{ background: 'rgba(15,23,42,0.45)', backdropFilter: 'blur(3px)', animation: 'sm-fadein .2s ease both' }}
+      onMouseDown={e => { if (e.target === e.currentTarget) onClose() }}>
+      <div className="w-full max-w-[400px] rounded-3xl overflow-hidden bg-white"
+        style={{ boxShadow: '0 24px 60px rgba(0,0,0,0.25)', animation: 'sm-pop .25s ease both' }}>
+
+        {/* hero */}
+        <div className="relative px-6 pt-7 pb-6 text-center overflow-hidden"
+          style={{ background: 'linear-gradient(135deg,#e6f0ff,#f5f3ff)' }}>
+          <div className="absolute -top-10 -right-10 w-32 h-32 rounded-full" style={{ background: 'rgba(0,102,204,0.08)' }} />
+          <div className="absolute -bottom-12 -left-8 w-28 h-28 rounded-full" style={{ background: 'rgba(124,58,237,0.08)' }} />
+          <button onClick={onClose} className="absolute top-3 right-3 p-1.5 rounded-lg hover:bg-white/70"
+            style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+            <XIcon color="#64748b" size={10} />
+          </button>
+
+          <div className="relative mx-auto mb-4 w-16 h-16 flex items-center justify-center">
+            <img
+              src="https://apify.com/icon0.svg?icon0.0z-sy_vfu_0k9.svg?dpl=3dd86cb46b"
+              alt="Apify"
+              className="w-12 h-12 object-contain"
+            />
+            <span className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full flex items-center justify-center border-2 border-white"
+              style={{ background: '#f59e0b' }}>
+              <AlertIcon color="white" size={11} />
+            </span>
+          </div>
+
+          <h3 className="text-[15px] font-bold text-slate-800">
+            {state === 'disabled' ? 'Your Apify config is disabled' : 'Connect Apify to start scraping'}
+          </h3>
+          <p className="text-[11.5px] text-slate-500 mt-1.5 leading-relaxed max-w-[290px] mx-auto">
+            {state === 'disabled'
+              ? 'All your Apify configurations are turned off. Enable one to pull fresh posts.'
+              : 'Scraping runs on your own Apify account. Add your API token once and you are set.'}
+          </p>
+        </div>
+
+        {/* steps */}
+        {state === 'none' && (
+          <div className="px-6 pt-5 flex flex-col gap-3">
+            {steps.map(s => (
+              <div key={s.n} className="flex items-start gap-3">
+                <span className="w-6 h-6 rounded-full flex-shrink-0 flex items-center justify-center text-[10.5px] font-bold text-white"
+                  style={{ background: 'linear-gradient(135deg,#3b9bff,#0066cc)' }}>{s.n}</span>
+                <div>
+                  <p className="text-[11.5px] font-semibold text-slate-700 leading-tight">{s.title}</p>
+                  <p className="text-[10.5px] text-slate-400 mt-0.5">{s.text}</p>
+                </div>
+              </div>
+            ))}
+          </div>
+        )}
+
+        {/* actions */}
+        <div className="px-6 pt-6 pb-6 flex flex-col gap-2">
+          <Link
+            href="/configuration/apify"
+            onClick={() => document.dispatchEvent(new window.KeyboardEvent('keydown', { key: 'Escape', bubbles: true }))}
+            className="flex items-center justify-center gap-2 py-2.5 rounded-xl text-[12px] font-bold text-white transition-all active:scale-95"
+            style={{ background: 'linear-gradient(135deg,#0066cc,#004c99)', boxShadow: '0 4px 14px rgba(0,102,204,0.35)' }}>
+            <SettingsIcon color="white" size={13} />
+            {state === 'disabled' ? 'Manage Apify configuration' : 'Set up Apify now'}
+          </Link>
+          <button onClick={onClose}
+            className="py-2 rounded-xl text-[11px] font-medium text-slate-400 hover:text-slate-600 hover:bg-slate-50"
+            style={{ background: 'none', border: 'none', cursor: 'pointer' }}>
+            Maybe later
+          </button>
+        </div>
+      </div>
+    </div>
+  )
+}
+
 const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: ScraperWorkspaceProps) => {
   const [messages, setMessages] = useState<ChatMessage[]>([])
   const [inputQuery, setInputQuery] = useState('')
@@ -1758,8 +1866,8 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
 
   const activeScraperParams: ScraperParams =
     cfg.id === 'facebook' ? fbParams :
-    cfg.id === 'instagram' ? igParams :
-    {}
+      cfg.id === 'instagram' ? igParams :
+        {}
 
   const clearTimersFor = (id: string) => {
     timersRef.current.get(id)?.forEach(clearTimeout)
@@ -1772,6 +1880,31 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
 
   const messagesRef = useRef<ChatMessage[]>([])
   useEffect(() => { messagesRef.current = messages }, [messages])
+
+
+  //apify states
+
+  const [apifyState, setApifyState] = useState<'checking' | 'ready' | 'none' | 'disabled'>('checking')
+  const [showApifySetup, setShowApifySetup] = useState(false)
+
+  const checkApify = useCallback(async () => {
+    const res = await getApifyConfigs()
+    if (!res.success) { setApifyState('ready'); return true } // can't verify, let the server decide
+    const list = res.data ?? []
+    const next = list.length === 0 ? 'none' : list.some(c => c.isActive) ? 'ready' : 'disabled'
+    setApifyState(next)
+    return next === 'ready'
+  }, [])
+
+  useEffect(() => {
+    if (mode !== 'button') return
+    checkApify()
+    const onFocus = () => { checkApify() }   // re-check when the admin comes back from the config page
+    window.addEventListener('focus', onFocus)
+    return () => window.removeEventListener('focus', onFocus)
+  }, [mode, checkApify])
+
+  const apifyBlocked = apifyState === 'none' || apifyState === 'disabled'
 
   /* ── Remove posts deleted via save ── */
   const handlePostsDeleted = useCallback((msgId: string, deletedUrls: string[]) => {
@@ -1794,22 +1927,22 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
           const old = m.insights
           const next = normalizeInsights(result.insights)
           const merged: SocialInsights = old ? {
-            summary:       old.summary || next.summary,
-            trends:        [...old.trends,        ...next.trends],
+            summary: old.summary || next.summary,
+            trends: [...old.trends, ...next.trends],
             demandSignals: [...old.demandSignals, ...next.demandSignals],
             opportunities: [...old.opportunities, ...next.opportunities],
             sentiment: {
               positive: old.sentiment.positive + next.sentiment.positive,
-              neutral:  old.sentiment.neutral  + next.sentiment.neutral,
+              neutral: old.sentiment.neutral + next.sentiment.neutral,
               negative: old.sentiment.negative + next.sentiment.negative,
             },
           } : next
           return {
             ...m,
-            posts:       [...m.posts, ...(result.posts ?? [])],
-            pagination:  result.pagination ?? m.pagination,
-            insights:    merged,
-            warning:     result.warning ?? m.warning,
+            posts: [...m.posts, ...(result.posts ?? [])],
+            pagination: result.pagination ?? m.pagination,
+            insights: merged,
+            warning: result.warning ?? m.warning,
             loadingMore: false,
           }
         }))
@@ -1871,7 +2004,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
       clearTimersFor(id)
     }, delay)
     timers.push(finish)
-  // eslint-disable-next-line react-hooks/exhaustive-deps
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [cfg, fetchFn, mode, updateMsg, fbParams, igParams])
 
   const handleRerun = useCallback((query: string) => { runFetch(query) }, [runFetch])
@@ -1911,8 +2044,8 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
   const hasMessages = messages.length > 0
 
   return (
-    <div className="flex flex-col h-full overflow-hidden" style={{ background: '#f8fafc' }}>
 
+<div className=" flex flex-col h-full overflow-hidden" style={{ background: '#f8fafc' }}>
       {/* Facebook / Instagram toolbar */}
       {isButtonMode && (
         <div>
@@ -1959,6 +2092,8 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
                 scrapFn={cfg.scrapFn}
                 scrapParams={activeScraperParams as Record<string, any>}
                 label="Scrape New Data"
+                blocked={apifyBlocked}
+                onBlocked={async () => { if (!(await checkApify())) setShowApifySetup(true) }}
               />
             </div>
           </div>
@@ -2078,6 +2213,14 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
           lastFetchedAt={lastFetchedAt}
         />
       ) : null}
+
+      {showApifySetup && apifyBlocked && (
+  <ApifySetupModal
+    state={apifyState as 'none' | 'disabled'}
+    color={cfg.color}
+    onClose={() => setShowApifySetup(false)}
+  />
+)}
     </div>
   )
 }
@@ -2142,9 +2285,9 @@ const SourceNavItem = ({
         {cfg.label}
       </p>
       <p className="text-[9.5px] text-slate-400 mt-0.5">
-        {cfg.id === 'facebook'  && 'Group posts & listings'}
+        {cfg.id === 'facebook' && 'Group posts & listings'}
         {cfg.id === 'instagram' && 'Reels, posts & hashtags'}
-        {cfg.id === 'reddit'    && 'Community discussions'}
+        {cfg.id === 'reddit' && 'Community discussions'}
       </p>
     </div>
     {msgCount > 0 && (
@@ -2173,9 +2316,9 @@ const SocialMiningAgentWorkspace = ({
   const [activeSource, setActiveSource] = useState<SourceType>(defaultSource)
 
   const scrapers: { source: SourceType; Component: React.FC<ScraperProps> }[] = [
-    { source: 'facebook',  Component: FacebookScrapper  },
+    { source: 'facebook', Component: FacebookScrapper },
     { source: 'instagram', Component: InstagramScrapper },
-    { source: 'reddit',    Component: RedditScrapper    },
+    { source: 'reddit', Component: RedditScrapper },
   ]
 
   return (
@@ -2212,6 +2355,7 @@ const SocialMiningAgentWorkspace = ({
         @keyframes sm-cardstream  { from{ opacity:0; transform:translateX(-7px) } to{ opacity:1; transform:translateX(0) } }
         @keyframes sm-fadein      { from{ opacity:0; transform:translateY(6px) } to{ opacity:1; transform:translateY(0) } }
         .sm-line-clamp { display:-webkit-box; -webkit-line-clamp:2; -webkit-box-orient:vertical; overflow:hidden; }
+        @keyframes sm-pop { from{ opacity:0; transform:translateY(10px) scale(.96) } to{ opacity:1; transform:none } }
       `}</style>
     </div>
   )

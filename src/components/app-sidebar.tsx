@@ -76,17 +76,17 @@ const data = {
       url: "/minedlead",
       icon: ExternalLink,
     },
-            {
+    {
       title: "Journey",
       url: "/journey",
       icon: Network,
     },
-     {
+    {
       title: "Inbox",
       url: "/inbox",
       icon: MessageSquare,
     },
- 
+
     {
       title: "Outreach Channels",
       url: "#",
@@ -361,6 +361,10 @@ const data = {
         {
           title: "AI",
           url: "/configuration/ai"
+        },
+        {
+          title: "Apify Scraper",
+          url: "/configuration/apify",
         },
         {
           title: "Sarvam",

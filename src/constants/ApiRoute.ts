@@ -637,6 +637,13 @@ export const API_ROUTES = {
       `${BASE_URL}/gdrive/documents/${id}/stream${download ? "?download=true" : ""}`,
   },
 
+  APIFY: {
+    BASE: `${BASE_URL}/apify-config`,
+    BY_ID: (id: string) => `${BASE_URL}/apify-config/${id}`,
+    SET_DEFAULT: (id: string) => `${BASE_URL}/apify-config/${id}/default`,
+    TEST: (id: string) => `${BASE_URL}/apify-config/${id}/test`,
+  },
+
   RAG: {
     REINDEX_DOCUMENT: (id: string) => `${BASE_URL}/rag/documents/${id}/reindex`,
     RAG_ASK: `${BASE_URL}/rag/ai/ask`,

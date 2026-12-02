@@ -68,6 +68,51 @@ const FILTER_FIELDS: { key: keyof CustomerFilters; label: string; placeholder: s
 const tempTone = (t: string) =>
   /hot/i.test(t) ? "bg-red-100 text-red-800" : /warm/i.test(t) ? "bg-amber-100 text-amber-800" : /cold/i.test(t) ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-700";
 
+const getPhoneEligibility = (cc?: string | null, num?: string): "valid" | "invalid" | null => {
+  if (!num || num === "Forbidden") return null;
+  const cleanNum = num.replace(/\D/g, "");
+  if (!cleanNum) return null;
+
+  // Prisma defaults CountryCode to "91" when unset/empty
+  const cleanCc = (cc ?? "").replace(/\D/g, "") || "91";
+
+  // India (+91): exact 10-digit subscriber number starting with 6, 7, 8, or 9
+  if (cleanCc === "91") {
+    return /^[6-9]\d{9}$/.test(cleanNum) ? "valid" : "invalid";
+  }
+
+  // International E.164 (CC + subscriber number): 8 to 15 total digits, subscriber at least 6 digits
+  const totalDigits = cleanCc.length + cleanNum.length;
+  return cleanNum.length >= 6 && totalDigits >= 8 && totalDigits <= 15 ? "valid" : "invalid";
+};
+
+const WhatsAppBadge = ({ status }: { status: "valid" | "invalid" | null }) => {
+  if (status === "valid") {
+    return (
+      <span
+        title="Valid mobile format — potentially on WhatsApp (account not verified)"
+        className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700"
+      >
+        <svg className="h-3 w-3 fill-current opacity-85" viewBox="0 0 24 24" aria-hidden="true">
+          <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.78-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2.01.89 2.15.07.15.12.32.02.51-.1.19-.15.31-.29.48-.15.17-.31.38-.44.51-.15.14-.3.3-.13.59.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.15.46.12.63-.07.17-.2.73-.85.92-1.14.19-.29.39-.24.65-.15.27.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38z" />
+        </svg>
+        WA Likely
+      </span>
+    );
+  }
+  if (status === "invalid") {
+    return (
+      <span
+        title="Landline or invalid mobile syntax — cannot receive WhatsApp"
+        className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-700"
+      >
+        Invalid Format
+      </span>
+    );
+  }
+  return null;
+};
+
 export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIGN_CUSTOMERS, needsEmail, needsPhone }: Props) {
   const [filters, setFilters] = useState<CustomerFilters>(EMPTY_CUSTOMER_FILTERS);
   const debounced = useDebounce(filters, 450);
@@ -252,11 +297,23 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
   };
 
   /* ───── cells ───── */
-  const phoneCell = (c: Row) => {
+/*   const phoneCell = (c: Row) => {
     if (c.ContactNumber === "Forbidden") return <span className="italic text-slate-400">Hidden</span>;
     if (!c.ContactNumber) return needsPhone && !c.unknown ? <span className="text-amber-700">No phone</span> : <span className="text-slate-400">—</span>;
     const cc = c.CountryCode ? `+${c.CountryCode.replace(/^\+/, "")} ` : "";
     return `${cc}${c.ContactNumber}`;
+  }; */
+
+  const phoneCell = (c: Row) => {
+    if (c.ContactNumber === "Forbidden") return <span className="italic text-slate-400">Hidden</span>;
+    if (!c.ContactNumber) return needsPhone && !c.unknown ? <span className="text-amber-700">No phone</span> : <span className="text-slate-400">—</span>;
+    const cc = c.CountryCode ? `+${c.CountryCode.replace(/^\+/, "")} ` : "";
+    return (
+      <div className="flex items-center gap-2">
+        <span>{`${cc}${c.ContactNumber}`}</span>
+        <WhatsAppBadge status={getPhoneEligibility(c.CountryCode, c.ContactNumber)} />
+      </div>
+    );
   };
   const emailCell = (c: Row) =>
     c.Email ? c.Email : needsEmail && !c.unknown ? <span className="text-amber-700">No email</span> : <span className="text-slate-400">—</span>;
@@ -383,9 +440,12 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
           )}
 
           <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <p className="text-slate-600">
-              {loading && data.items.length === 0 ? "Loading customers…" : total !== null ? `${total} customer${total === 1 ? "" : "s"} match` : "Customers"}
-            </p>
+            <div className="flex flex-wrap items-center gap-2">
+              <p className="text-slate-600">
+                {loading && data.items.length === 0 ? "Loading customers…" : total !== null ? `${total} customer${total === 1 ? "" : "s"} match` : "Customers"}
+              </p>
+              <span className="text-xs text-slate-400">• “WA Likely” indicates valid mobile syntax (not live account verification)</span>
+            </div>
             <button
               type="button"
               className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--color-primary-dark)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"

@@ -285,7 +285,7 @@ export default function KnowledgeBaseManager() {
                         onClick={() => openAgentDialog("Matching")}
                         className="inline-flex items-center gap-2 rounded-xl border border-[var(--color-primary)] bg-white px-4 py-2.5 text-sm font-semibold text-[var(--color-primary)] shadow-xs transition hover:bg-[var(--color-primary-lighter)]"
                     >
-                       <img src={"/taskbot.png"} className=" h-8 w-8 rounded-full " /> Ask AI Genie
+                       <img src={"/taskbot.png"} className=" h-8 w-8 rounded-full " /> Ask {agents?.find((agent) => agent.type === "Matching")?.name || "Agent"}
                     </button>
                 </div>
             </div>
