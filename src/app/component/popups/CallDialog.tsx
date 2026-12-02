@@ -13,6 +13,7 @@ import {
   CheckCircle2,
   Lightbulb,
   RefreshCcw,
+  MessageCircle,
 } from "lucide-react";
 import { toast } from "react-toastify";
 
@@ -30,6 +31,7 @@ export interface CallTarget {
   customerId: string;
   phone: string;
   name?: string;
+  countryCode?: string; // optional, e.g. "91" or "+91"
 }
 
 export interface CallDialogProps {
@@ -81,6 +83,21 @@ const normalizeScriptContent = (raw: unknown): string => {
 
 const initialsOf = (name?: string) =>
   (name || "?").split(" ").map((w) => w[0]).slice(0, 2).join("").toUpperCase();
+
+const DEFAULT_COUNTRY_CODE = "91"; // used only when the customer has no CountryCode
+
+// wa.me needs digits only: country code + number, no "+", spaces or leading zeros.
+const getWhatsAppHref = (num?: string, countryCode?: string) => {
+  const cc = (countryCode || "").replace(/\D/g, "").replace(/^0+/, "") || DEFAULT_COUNTRY_CODE;
+  let digits = (num || "").replace(/\D/g, "").replace(/^0+/, "");
+  if (!digits) return undefined;
+
+  // If the stored number already starts with the country code (e.g. "919876543210"), don't add it twice.
+  const alreadyHasCode = digits.length > 10 && digits.startsWith(cc);
+  if (!alreadyHasCode) digits = cc + digits;
+
+  return `https://wa.me/${digits}`;
+};
 
 // Scripts rarely change while the app is open, so keep them between dialog openings.
 let scriptsCache: SalesScript[] | null = null;
@@ -232,6 +249,7 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
 
   const firstName = (target.name || "").split(" ")[0] || "the customer";
   const resultSource = result?.aiInstructions?.source ?? (mode === "casual" ? "generated" : "script");
+  const waHref = getWhatsAppHref(target.phone, target.countryCode);
 
   /* ---------------- render ---------------- */
   return (
@@ -245,7 +263,7 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
         role="dialog"
         aria-modal="true"
         aria-label={`Call ${target.name || target.phone}`}
-        className="relative flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:h-[min(92dvh,780px)] sm:max-w-3xl sm:rounded-3xl animate-in slide-in-from-bottom-10 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-300"
+        className="relative flex h-[96dvh] w-full flex-col overflow-hidden rounded-t-2xl bg-white shadow-2xl sm:h-[min(92dvh,780px)] sm:max-w-4xl sm:rounded-3xl animate-in slide-in-from-bottom-10 sm:slide-in-from-bottom-0 sm:zoom-in-95 duration-300"
       >
         {/* Shared header: who we're calling */}
         <header className="flex shrink-0 items-center gap-2.5 border-b border-gray-100 px-3 py-2.5 sm:gap-3 sm:px-5 sm:py-4">
@@ -283,8 +301,8 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
             <div ref={choosePanelRef} className="flex h-full w-1/2 flex-col px-3 pb-3 pt-3 sm:px-5 sm:pb-5 sm:pt-4">
               <p className="mb-2 text-sm text-gray-500 sm:mb-3">How do you want to call {firstName}?</p>
 
-              {/* Mobile: two compact rows. Desktop: two big cards. */}
-              <div className="flex flex-col gap-2 sm:grid sm:flex-1 sm:grid-cols-2 sm:gap-4">
+              {/* Mobile: compact rows. Desktop: three big cards. */}
+              <div className="flex flex-col gap-2 sm:grid sm:flex-1 sm:grid-cols-3 sm:gap-4">
                 {/* Manual */}
                 <a
                   href={getTelHref(target.phone)}
@@ -336,6 +354,38 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
                     />
                   </span>
                 </button>
+
+                {/* WhatsApp */}
+                <a
+                  href={waHref}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  onClick={(e) => {
+                    if (!waHref) {
+                      e.preventDefault();
+                      toast.error("This customer has no contact number.");
+                      return;
+                    }
+                    setTimeout(onClose, 200);
+                  }}
+                  className="group flex items-center gap-3 rounded-2xl bg-[#25D366] p-3 text-left text-white shadow-md transition-all hover:bg-[#1ebe5b] active:scale-[0.985] sm:flex-col sm:items-stretch sm:justify-between sm:rounded-3xl sm:p-5 cursor-pointer"
+                >
+                  <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white/20 sm:h-14 sm:w-14 sm:rounded-2xl">
+                    <MessageCircle size={22} />
+                  </span>
+                  <span className="flex min-w-0 flex-1 items-end justify-between gap-2">
+                    <span className="min-w-0">
+                      <span className="block text-base font-extrabold sm:text-lg">WhatsApp call</span>
+                      <span className="mt-0.5 block text-xs text-white/85 sm:text-sm">
+                        Open WhatsApp with {firstName}, then tap the call icon.
+                      </span>
+                    </span>
+                    <ChevronRight
+                      size={20}
+                      className="mb-1 hidden shrink-0 text-white/60 transition-transform group-hover:translate-x-0.5 sm:block"
+                    />
+                  </span>
+                </a>
               </div>
             </div>
 
@@ -384,8 +434,8 @@ export default function CallDialog({ target, onClose, onCallStarted }: CallDialo
                     >
                       <ArrowLeft size={16} /> Back
                     </button>
-                     <CallingAgentPicker />
-                 {/*    <VoicePicker value={voice} onChange={setVoice} disabled={isCalling} /> */}
+                    <CallingAgentPicker />
+                    {/* <VoicePicker value={voice} onChange={setVoice} disabled={isCalling} /> */}
                   </div>
 
                   <div className="flex min-h-0 flex-1 flex-col overflow-y-auto px-3 pb-3 sm:px-5">
