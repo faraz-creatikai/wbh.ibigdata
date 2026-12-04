@@ -147,3 +147,38 @@ export const convertMinedLead = async (
     return null
   }
 }
+
+
+
+/* ═══════════════════════════════════════════════
+   LINKEDIN (profiles or posts, depending on the actor in Apify config)
+═══════════════════════════════════════════════ */
+
+// backend returns `items`; the workspace reads `posts`, so map it here
+const withPosts = async (req: Promise<any>) => {
+  const d = await req;
+  return d ? { ...d, posts: d.items ?? d.posts ?? [] } : null;
+};
+
+export const getLinkedinContent = () =>
+  withPosts(fetchJson(API_ROUTES.SOCIALCONTENT.LINKEDIN.GET_ALL_CONTENT));
+
+export const getLinkedinContentByQuery = (query: string) =>
+  withPosts(fetchJson(API_ROUTES.SOCIALCONTENT.LINKEDIN.GET_BY_QUERY(query)));
+
+export const scrapNewLinkedinContent = async (data: any) => {
+  try {
+    const response = await fetch(API_ROUTES.SOCIALCONTENT.LINKEDIN.SCRAPE_NEW_CONTENT, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(data),
+      credentials: "include",
+    });
+    const result = await response.json().catch(() => null);
+    if (!response.ok) throw new Error(result?.message || `HTTP error! status: ${response.status}`);
+    return result;
+  } catch (error) {
+    console.log("SERVER ERROR: ", error);
+    return null;
+  }
+};

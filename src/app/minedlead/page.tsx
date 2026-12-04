@@ -14,7 +14,7 @@ import { extractPhoneNumber } from "../utils/extractPhoneNumber";
 /* ─── Types ─────────────────────────────────────────────────────────── */
 interface MinedLead {
     id: string;
-    source: "reddit" | "facebook" | "instagram";
+    source: "reddit" | "facebook" | "instagram" | "linkedin";
     author: string;
     authorId: string;
     title: string;
@@ -25,14 +25,14 @@ interface MinedLead {
     savedAt: string;
 }
 
+type SourceKey = "facebook" | "instagram" | "linkedin" | "reddit";
+
 interface Pagination {
     total: number;
     page: number;
     limit: number;
     totalPages: number;
 }
-
-type SourceKey = "facebook" | "instagram" | "reddit";
 
 /* ─── Source meta ────────────────────────────────────────────────────── */
 const SOURCE_META: Record<SourceKey, {
@@ -79,6 +79,17 @@ const SOURCE_META: Record<SourceKey, {
         statLabel: "text-pink-500",
         statValue: "text-pink-900",
         statSub: "text-pink-400",
+    },
+    linkedin: {
+        label: "LinkedIn",
+        badgeCls: "bg-sky-100 text-sky-800 border border-sky-200",
+        dotCls: "bg-[#0A66C2]",
+        activeCls: "bg-[#0A66C2] text-white border-[#0A66C2]",
+        statBg: "bg-gradient-to-br from-sky-50 to-blue-50",
+        statBorder: "border-sky-200",
+        statLabel: "text-sky-600",
+        statValue: "text-sky-950",
+        statSub: "text-sky-500",
     },
 };
 
@@ -168,6 +179,17 @@ export default function MinedLeads() {
     const [campaignOptions, setCampaignOptions] = useState<string[]>([]);
     const [selectedCampaign, setSelectedCampaign] = useState<string>("");
     const [isConverting, setIsConverting] = useState(false);
+
+    const [expandedIds, setExpandedIds] = useState<Set<string>>(new Set());
+    const [viewLead, setViewLead] = useState<MinedLead | null>(null);
+
+    const toggleExpand = (id: string) => {
+        setExpandedIds((prev) => {
+            const next = new Set(prev);
+            next.has(id) ? next.delete(id) : next.add(id);
+            return next;
+        });
+    };
 
 
 
@@ -337,7 +359,7 @@ export default function MinedLeads() {
             toast.error("Conversion failed");
         } finally {
             setIsConverting(false);
-             fetchLeads();
+            fetchLeads();
         }
     };
 
@@ -356,6 +378,7 @@ export default function MinedLeads() {
         reddit: leads.filter((l) => l.source === "reddit").length,
         instagram: leads.filter((l) => l.source === "instagram").length,
         facebook: leads.filter((l) => l.source === "facebook").length,
+        linkedin: leads.filter((l) => l.source === "linkedin").length,
     };
 
     /* ── Render ── */
@@ -404,7 +427,7 @@ export default function MinedLeads() {
 
                         {/* Campaign Selector (shrink-0 — never pushed off screen) */}
                         <div className="shrink-0 pt-0 pb-4">
-                            <label className="flex items-center gap-1.5 text-[10px] font-black text-gray-400 uppercase tracking-[0.14em] mb-2">
+                            <label className="flex items-center gap-1.5 text-[10px] font-black text-gray-500 uppercase tracking-[0.14em] mb-2">
                                 <svg className="size-3 text-[var(--color-primary)]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                     <path strokeLinecap="round" strokeLinejoin="round" d="M3 4a1 1 0 011-1h16a1 1 0 011 1v2a1 1 0 01-.293.707L13 13.414V19a1 1 0 01-.553.894l-4 2A1 1 0 017 21v-7.586L3.293 6.707A1 1 0 013 6V4z" />
                                 </svg>
@@ -450,14 +473,14 @@ export default function MinedLeads() {
                                                 {item.data.author?.charAt(0) ?? "?"}
                                             </div>
                                             <div className="absolute -bottom-0.5 -right-0.5 size-4 rounded-full bg-white border border-gray-100 flex items-center justify-center">
-                                                <span className="text-[8px] font-black text-gray-400 leading-none">{index + 1}</span>
+                                                <span className="text-[8px] font-black text-gray-500 leading-none">{index + 1}</span>
                                             </div>
                                         </div>
 
                                         {/* Name + Title */}
                                         <div className="flex-1 min-w-0">
                                             <div className="text-sm font-bold text-gray-800 truncate leading-tight">{item.data.author}</div>
-                                            <div className="text-[11px] text-gray-400 truncate mt-0.5 leading-tight font-medium">{item.data.title}</div>
+                                            <div className="text-[11px] text-gray-500 truncate mt-0.5 leading-tight font-medium">{item.data.title}</div>
                                         </div>
 
                                         {/* Phone Input */}
@@ -489,10 +512,10 @@ export default function MinedLeads() {
                                                 <div className="flex items-center gap-1.5">
                                                     <div className="flex-1 h-px bg-gray-100 group-open/det:bg-[var(--color-primary)]/15 transition-colors" />
                                                     <div className="flex items-center gap-1 px-2.5 py-1 rounded-full border border-gray-200 group-open/det:border-[var(--color-primary)]/30 group-open/det:bg-[var(--color-primary)]/5 transition-all duration-200">
-                                                        <svg className="size-3 text-gray-400 group-open/det:text-[var(--color-primary)] transition-all duration-200 group-open/det:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                                        <svg className="size-3 text-gray-500 group-open/det:text-[var(--color-primary)] transition-all duration-200 group-open/det:rotate-180" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
                                                             <path strokeLinecap="round" strokeLinejoin="round" d="M19 9l-7 7-7-7" />
                                                         </svg>
-                                                        <span className="text-[10px] font-bold text-gray-400 group-open/det:text-[var(--color-primary)] transition-colors leading-none">
+                                                        <span className="text-[10px] font-bold text-gray-500 group-open/det:text-[var(--color-primary)] transition-colors leading-none">
                                                             <span className="group-open/det:hidden">View content</span>
                                                             <span className="hidden group-open/det:inline">Hide content</span>
                                                         </span>
@@ -523,7 +546,7 @@ export default function MinedLeads() {
                     {/* ── Footer (shrink-0 — always pinned at bottom) ── */}
                     {/* ── Footer (shrink-0 — always pinned at bottom) ── */}
                     <div className="shrink-0 flex items-center justify-between px-6 py-4 border-t border-gray-100 bg-white">
-                        <p className="text-xs text-gray-400 font-medium">All contact fields required to convert</p>
+                        <p className="text-xs text-gray-500 font-medium">All contact fields required to convert</p>
                         <div className="flex gap-2">
 
                             <button
@@ -589,6 +612,103 @@ export default function MinedLeads() {
                 </div>
             </PopupMenu>
 
+            {/* ── Full Lead Detail Modal ── */}
+            <PopupMenu isOpen={!!viewLead} onClose={() => setViewLead(null)}>
+                {viewLead && (
+                    <div className="bg-white w-full max-w-2xl rounded-2xl shadow-2xl overflow-hidden flex flex-col max-h-[calc(100dvh-2rem)]">
+                        <div className="px-6 py-4 border-b border-gray-100 flex items-center justify-between gap-3 bg-gray-50/70 shrink-0">
+                            <div className="flex items-center gap-2.5 min-w-0">
+                                <SourceBadge source={viewLead.source} />
+                                <span className="text-sm font-bold text-gray-800 truncate">
+                                    {viewLead.author || "Unknown Author"}
+                                </span>
+                                {viewLead.authorId && viewLead.authorId !== viewLead.author && (
+                                    <span className="text-xs text-gray-500 font-mono truncate">
+                                        ({viewLead.authorId})
+                                    </span>
+                                )}
+                            </div>
+                            <button
+                                onClick={() => setViewLead(null)}
+                                className="size-8 rounded-full hover:bg-gray-200/70 flex items-center justify-center text-gray-500 transition-colors shrink-0"
+                            >
+                                ✕
+                            </button>
+                        </div>
+
+                        <div className="p-6 overflow-y-auto flex flex-col gap-4 text-sm">
+                            {viewLead.title && (
+                                <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                                        Headline / Title
+                                    </p>
+                                    <p className="font-semibold text-gray-900 leading-snug">
+                                        {viewLead.title}
+                                    </p>
+                                </div>
+                            )}
+
+                            {viewLead.postContext && (
+                                <div>
+                                    <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                                        Context
+                                    </p>
+                                    <span className="inline-flex items-center gap-1 text-xs bg-gray-100 text-gray-700 px-2.5 py-1 rounded-md font-medium border border-gray-200">
+                                        {viewLead.source === "reddit" && <span className="text-gray-500">r/</span>}
+                                        {viewLead.postContext}
+                                    </span>
+                                </div>
+                            )}
+
+                            <div>
+                                <p className="text-[10px] font-bold uppercase tracking-wider text-gray-500 mb-1">
+                                    Full Content
+                                </p>
+                                <div className="bg-gray-50 border border-gray-100 rounded-xl p-4 text-xs text-gray-700 leading-relaxed whitespace-pre-line">
+                                    {viewLead.content || "—"}
+                                </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-4 text-xs text-gray-500 pt-1">
+                                <span>Saved: <strong className="text-gray-600">{formatDate(viewLead.savedAt)}</strong></span>
+                                {viewLead.postedAt && (
+                                    <span>Posted: <strong className="text-gray-600">{formatDate(viewLead.postedAt)}</strong></span>
+                                )}
+                            </div>
+                        </div>
+
+                        <div className="px-6 py-3.5 border-t border-gray-100 bg-gray-50/50 flex items-center justify-between gap-2 shrink-0">
+                            <a
+                                href={viewLead.url}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                className="inline-flex items-center gap-1.5 h-9 px-3.5 text-xs font-semibold rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 transition-colors"
+                            >
+                                Open Original ↗
+                            </a>
+                            <div className="flex items-center gap-2">
+                                <button
+                                    onClick={() => setViewLead(null)}
+                                    className="h-9 px-4 text-xs font-semibold rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-50"
+                                >
+                                    Close
+                                </button>
+                                <button
+                                    onClick={() => {
+                                        const target = viewLead;
+                                        setViewLead(null);
+                                        handleConvertSingle(target);
+                                    }}
+                                    className="h-9 px-4 text-xs font-semibold rounded-lg bg-[var(--color-primary)] text-white hover:opacity-90 shadow-sm"
+                                >
+                                    Convert Lead
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                )}
+            </PopupMenu>
+
             <div className="min-h-[calc(100vh-56px)] bg-gray-50/80 rounded-md overflow-auto">
 
                 {/* ═══ Page header bar ═══ */}
@@ -622,12 +742,12 @@ export default function MinedLeads() {
                 </div>
 
                 {/* ═══ Stats strip ═══ */}
-                <div className="grid grid-cols-4 gap-4 px-6 pt-5 pb-2">
+                <div className="grid grid-cols-2 lg:grid-cols-5 gap-4 px-6 pt-5 pb-2">
 
                     {/* Total */}
                     <div className="bg-white rounded-xl border border-gray-200 p-5 flex flex-col gap-2 shadow-sm">
                         <div className="flex items-center justify-between">
-                            <span className="text-xs font-semibold text-gray-400 uppercase tracking-widest">
+                            <span className="text-xs font-semibold text-gray-500 uppercase tracking-widest">
                                 Total Leads
                             </span>
                             <span className="w-7 h-7 rounded-lg bg-[var(--color-primary-lighter,#e8f5e9)] flex items-center justify-center">
@@ -639,13 +759,13 @@ export default function MinedLeads() {
                         <span className="text-4xl font-bold text-gray-900 leading-none">
                             {pagination.total}
                         </span>
-                        <span className="text-xs text-gray-400">
+                        <span className="text-xs text-gray-500">
                             Page {pagination.page} of {pagination.totalPages} · {pagination.limit}/page
                         </span>
                     </div>
 
                     {/* Per-source stats */}
-                    {(["facebook", "instagram", "reddit",] as SourceKey[]).map((src) => {
+                    {(["facebook", "instagram", "linkedin", "reddit",] as SourceKey[]).map((src) => {
                         const m = SOURCE_META[src];
                         return (
                             <button
@@ -676,7 +796,7 @@ export default function MinedLeads() {
 
                         {/* Search */}
                         <div className="relative flex items-center flex-1 min-w-[220px]">
-                            <svg className="absolute left-3 w-4 h-4 text-gray-400 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                            <svg className="absolute left-3 w-4 h-4 text-gray-500 pointer-events-none" fill="none" stroke="currentColor" viewBox="0 0 24 24">
                                 <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z" />
                             </svg>
                             <input
@@ -689,7 +809,7 @@ export default function MinedLeads() {
                             {search && (
                                 <button
                                     onClick={() => setSearch("")}
-                                    className="absolute right-2.5 text-gray-400 hover:text-gray-600 transition-colors text-xs"
+                                    className="absolute right-2.5 text-gray-500 hover:text-gray-600 transition-colors text-xs"
                                 >
                                     ✕
                                 </button>
@@ -707,7 +827,7 @@ export default function MinedLeads() {
                             >
                                 All Sources
                             </button>
-                            {(["facebook", "instagram", "reddit",] as SourceKey[]).map((src) => {
+                            {(["facebook", "instagram", "linkedin", "reddit",] as SourceKey[]).map((src) => {
                                 const m = SOURCE_META[src];
                                 return (
                                     <button
@@ -794,8 +914,18 @@ export default function MinedLeads() {
                     )}
 
                     {/* ── Table ── */}
+                   {/* ── Table ── */}
                     <div className="overflow-x-auto">
-                        <table className="w-full text-sm">
+                        <table className="w-full text-sm table-fixed">
+                            <colgroup>
+                                <col className="w-11" />
+                                <col className="w-[115px]" />
+                                <col className="w-[34%]" />
+                                <col className="w-[180px]" />
+                                <col className="w-[190px]" />
+                                <col className="w-[140px]" />
+                                <col className="w-[155px]" />
+                            </colgroup>
                             <thead>
                                 <tr className="border-b border-gray-100">
                                     <th className="w-10 px-4 py-3.5 text-left">
@@ -816,7 +946,7 @@ export default function MinedLeads() {
                                     ].map((h) => (
                                         <th
                                             key={h}
-                                            className="px-4 py-3.5 text-left text-xs font-semibold text-gray-400 uppercase tracking-wider whitespace-nowrap"
+                                            className="px-4 py-3.5 text-left text-xs font-semibold text-gray-500 uppercase tracking-wider whitespace-nowrap"
                                         >
                                             {h}
                                         </th>
@@ -834,7 +964,7 @@ export default function MinedLeads() {
                                                     🔍
                                                 </div>
                                                 <p className="text-sm font-semibold text-gray-700">No leads found</p>
-                                                <p className="text-xs text-gray-400">
+                                                <p className="text-xs text-gray-500">
                                                     Try adjusting your filters or search query
                                                 </p>
                                                 {(source !== "all" || debouncedSearch) && (
@@ -872,34 +1002,56 @@ export default function MinedLeads() {
                                                 <SourceBadge source={lead.source} />
                                             </td>
 
-                                            {/* Post */}
-                                            <td className="px-4 py-4 align-top max-w-[340px]">
-                                                <p className="font-semibold text-gray-800 line-clamp-1 text-sm mb-1 leading-snug">
-                                                    {lead.title}
-                                                </p>
-                                                <p className="text-xs text-gray-400 max-h-[200px] overflow-auto hide-scrollbar leading-relaxed">
+                                           {/* Post */}
+                                            <td className="px-4 py-3.5 align-top">
+                                                {lead.title && (
+                                                    <p
+                                                        className={`font-semibold text-gray-800 text-sm mb-1 leading-snug ${expandedIds.has(lead.id) ? "" : "line-clamp-1"}`}
+                                                    >
+                                                        {lead.title}
+                                                    </p>
+                                                )}
+                                                <p
+                                                    className={`text-xs text-gray-500 leading-relaxed whitespace-pre-line ${expandedIds.has(lead.id) ? "" : "line-clamp-3"}`}
+                                                >
                                                     {lead.content}
                                                 </p>
+                                                {((lead.content?.length ?? 0) > 140 || (lead.title?.length ?? 0) > 55) && (
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => toggleExpand(lead.id)}
+                                                        className="mt-1 text-[11px] font-semibold text-[var(--color-primary)] hover:underline cursor-pointer"
+                                                    >
+                                                        {expandedIds.has(lead.id) ? "Show less" : "Read more"}
+                                                    </button>
+                                                )}
                                             </td>
 
                                             {/* Author */}
-                                            <td className="px-4 py-4 align-top ">
-                                                <p className="font-semibold text-gray-800 break-all text-sm">
-                                                    {lead.author}
+                                            <td className="px-4 py-3.5 align-top">
+                                                <p className="font-semibold text-gray-800 truncate text-sm" title={lead.author}>
+                                                    {lead.author || "—"}
                                                 </p>
                                                 {lead.authorId && lead.authorId !== lead.author && (
-                                                    <p className="text-xs text-gray-400 break-all mt-0.5 font-mono">
+                                                    <p className="text-[11px] text-gray-500 truncate mt-0.5 font-mono" title={lead.authorId}>
                                                         ID: {lead.authorId}
                                                     </p>
                                                 )}
                                             </td>
 
                                             {/* Context */}
-                                            <td className="px-4 py-4 align-top">
+                                            <td className="px-4 py-3.5 align-top">
                                                 {lead.postContext ? (
-                                                    <span className="inline-flex items-center gap-1 text-xs bg-gray-100 text-gray-600 px-2.5 py-1 rounded-md font-medium border border-gray-200 whitespace-nowrap">
-                                                        <span className="text-gray-400 text-[10px]">r/</span>
-                                                        {lead.postContext}
+                                                    <span
+                                                        className={`inline-flex items-start gap-1 text-xs bg-gray-100 text-gray-600 px-2.5 py-1 rounded-md font-medium border border-gray-200 max-w-full ${expandedIds.has(lead.id) ? "whitespace-normal break-words" : ""}`}
+                                                        title={lead.postContext}
+                                                    >
+                                                        {lead.source === "reddit" && (
+                                                            <span className="text-gray-500 text-[10px] shrink-0">r/</span>
+                                                        )}
+                                                        <span className={expandedIds.has(lead.id) ? "" : "truncate"}>
+                                                            {lead.postContext}
+                                                        </span>
                                                     </span>
                                                 ) : (
                                                     <span className="text-xs text-gray-300">—</span>
@@ -923,7 +1075,7 @@ export default function MinedLeads() {
                                                     {lead.postedAt ? (
                                                         <div className="flex items-center gap-1.5">
                                                             <span className="w-1.5 h-1.5 rounded-full bg-sky-400 shrink-0" />
-                                                            <span className="text-xs text-gray-400">
+                                                            <span className="text-xs text-gray-500">
                                                                 {formatDate(lead.postedAt)}
                                                             </span>
                                                         </div>
@@ -940,18 +1092,27 @@ export default function MinedLeads() {
 
                                             {/* Actions */}
                                             <td className="px-4 py-4 align-top">
-                                                <div className="flex items-center gap-2">
+                                                <div className="flex items-center gap-1.5 flex-wrap">
+                                                    <button
+                                                        type="button"
+                                                        onClick={() => setViewLead(lead)}
+                                                        title="View full details"
+                                                        className="inline-flex items-center justify-center h-8 px-2.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-600 hover:bg-gray-50 hover:border-gray-300 transition-all cursor-pointer"
+                                                    >
+                                                        Details
+                                                    </button>
                                                     <a
                                                         href={lead.url}
                                                         target="_blank"
                                                         rel="noopener noreferrer"
-                                                        className="inline-flex items-center gap-1 h-8 px-3 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-50 hover:text-gray-700 hover:border-gray-300 transition-all whitespace-nowrap"
+                                                        title="Open source URL"
+                                                        className="inline-flex items-center justify-center h-8 px-2.5 text-xs font-medium rounded-lg border border-gray-200 bg-white text-gray-500 hover:bg-gray-50 hover:text-gray-700 hover:border-gray-300 transition-all whitespace-nowrap"
                                                     >
-                                                        View ↗
+                                                        ↗
                                                     </a>
                                                     <button
                                                         onClick={() => handleConvertSingle(lead)}
-                                                        className="h-8 px-3 cursor-pointer text-xs font-semibold rounded-lg bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity whitespace-nowrap shadow-sm"
+                                                        className="h-8 px-2.5 cursor-pointer text-xs font-semibold rounded-lg bg-[var(--color-primary)] text-white hover:opacity-90 transition-opacity whitespace-nowrap shadow-sm"
                                                     >
                                                         Convert
                                                     </button>
@@ -967,7 +1128,7 @@ export default function MinedLeads() {
                     {/* ── Pagination ── */}
                     {!loading && pagination.totalPages > 0 && (
                         <div className="flex items-center justify-between px-5 py-3 border-t border-gray-100 bg-gray-50/50">
-                            <span className="text-xs text-gray-400">
+                            <span className="text-xs text-gray-500">
                                 {leads.length > 0
                                     ? `Showing ${(pagination.page - 1) * pagination.limit + 1}–${Math.min(
                                         pagination.page * pagination.limit,

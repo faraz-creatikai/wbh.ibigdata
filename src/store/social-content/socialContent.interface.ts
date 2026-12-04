@@ -12,7 +12,7 @@ export interface MinedLeadPayload {
 /* ═══════════════════════════════════════════════
    SOURCE TYPE
 ═══════════════════════════════════════════════ */
-export type SourceType = 'reddit' | 'facebook' | 'instagram'
+export type SourceType = 'reddit' | 'facebook' | 'instagram' | 'linkedin'
 
 
 /* ═══════════════════════════════════════════════
@@ -67,11 +67,33 @@ export interface InstagramPost extends BasePost {
     media?: string[]
 }
 
+/* ═══════════════════════════════════════════════
+   LINKEDIN CONTENT (profile or post, decided by actor)
+═══════════════════════════════════════════════ */
+export interface LinkedinContent extends BasePost {
+    contentType: 'profile' | 'post'
+    externalId?: string | null
+    name?: string | null
+    headline?: string | null
+    text?: string | null
+    jobTitle?: string | null
+    company?: string | null
+    location?: string | null
+    photo?: string | null
+    likes?: number
+    comments?: number
+    shares?: number
+    media?: string[]
+    postedAt?: string | null
+    searchQuery?: string | null
+    scrapedAt?: string | null
+}
+
 
 /* ═══════════════════════════════════════════════
    UNION TYPE
 ═══════════════════════════════════════════════ */
-export type SocialPost = RedditPost | FacebookPost | InstagramPost
+export type SocialPost = RedditPost | FacebookPost | InstagramPost | LinkedinContent
 
 
 /* ═══════════════════════════════════════════════
@@ -112,7 +134,25 @@ export const toLeadPayload = (post: SocialPost, source: SourceType): MinedLeadPa
             postedAt: f.createdAt ?? null,
         }
     }
-
+else if (source === "linkedin") {
+        const l = post as LinkedinContent
+        const isProfile = l.contentType === 'profile'
+        const profileContext = [l.company, l.location].filter(Boolean).join(' · ')
+        return {
+            source,
+            author: l.name?.trim() || l.author?.trim() || null,
+            authorId: l.externalId?.trim() || null,
+            title: l.headline?.trim() || l.title?.trim() || null,
+            content: l.text?.trim() || l.headline?.trim() || profileContext || l.url,
+            url: l.url,
+            postContext:
+                (isProfile
+                    ? profileContext || l.headline?.trim() || l.searchQuery?.trim()
+                    : l.headline?.trim() || profileContext || l.searchQuery?.trim()) ||
+                (isProfile ? 'LinkedIn Profile' : 'LinkedIn Post'),
+            postedAt: l.postedAt || l.scrapedAt || null,
+        }
+    }
     else {
         const f = post as InstagramPost
         return {

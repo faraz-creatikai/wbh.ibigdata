@@ -1,5 +1,8 @@
-export const BASE_URL = "https://apiwbh.ibigdata.in/api";
-export const API_URL = "https://apiwbh.ibigdata.in";
+export const BASE_URL = "https://apidomain.ibigdata.in/api";
+export const API_URL = "https://apidomain.ibigdata.in";
+
+//http://localhost:5000
+//https://apiwbh.ibigdata.in
 
 
 export const API_ROUTES = {
@@ -197,6 +200,11 @@ export const API_ROUTES = {
       GET_ALL_POST: `${BASE_URL}/social-content/instagram`,
       GET_BY_QUERY: (query: string) => `${BASE_URL}/social-content/instagram/${query}`,
       SCRAPP_NEW_POSTS: `${BASE_URL}/social-content/instagram/scrap-new`
+    },
+     LINKEDIN: {
+      GET_ALL_CONTENT: `${BASE_URL}/social-content/linkedin`,
+      GET_BY_QUERY: (query: string) => `${BASE_URL}/social-content/linkedin/${encodeURIComponent(query)}`,
+      SCRAPE_NEW_CONTENT: `${BASE_URL}/social-content/linkedin/scrap-new`
     },
     MINEDLEAD: {
       SAVE: `${BASE_URL}/social-content/minedlead/save`,

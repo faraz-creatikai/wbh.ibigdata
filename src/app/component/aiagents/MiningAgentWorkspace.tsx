@@ -1,6 +1,6 @@
 "use client"
 import { getApifyConfigs } from '@/store/apify/apify'
-import { getRedditPosts, getFacebookPosts, scrapNewPosts, scrapNewInstaPosts, getInstagramPosts, saveLeadsToDB } from '@/store/social-content/socialContent'
+import { getRedditPosts, getFacebookPosts, scrapNewPosts, scrapNewInstaPosts, getInstagramPosts, saveLeadsToDB, scrapNewLinkedinContent, getLinkedinContent } from '@/store/social-content/socialContent'
 import Link from 'next/link'
 import React, { useEffect, useRef, useState, useCallback, type KeyboardEvent } from 'react'
 import { GrLike } from 'react-icons/gr'
@@ -8,7 +8,7 @@ import { GrLike } from 'react-icons/gr'
 /* ═══════════════════════════════════════════════
    TYPES
 ═══════════════════════════════════════════════ */
-export type SourceType = 'reddit' | 'facebook' | 'instagram'
+export type SourceType = 'reddit' | 'facebook' | 'instagram' | 'linkedin'
 
 interface RedditPost {
   title: string
@@ -40,7 +40,27 @@ interface FacebookPost {
   createdAt: string
 }
 
-type SocialPost = RedditPost | FacebookPost
+interface LinkedinContent {
+  contentType: 'profile' | 'post'
+  url: string
+  externalId?: string | null
+  name?: string | null
+  headline?: string | null
+  text?: string | null
+  jobTitle?: string | null
+  company?: string | null
+  location?: string | null
+  photo?: string | null
+  likes?: number
+  comments?: number
+  shares?: number
+  engagementScore?: number
+  media?: string[] | null
+  postedAt?: string | null
+  scrapedAt?: string | null
+}
+
+type SocialPost = RedditPost | FacebookPost | LinkedinContent
 
 interface Trend { keyword: string; insight: string; confidence: 'high' | 'medium' | 'low' }
 interface DemandSignal { type: string; location: string | null; description: string }
@@ -99,7 +119,15 @@ export interface InstagramScraperParams {
   days?: number
 }
 
-export type ScraperParams = FacebookScraperParams | InstagramScraperParams | {}
+export interface LinkedinScraperParams {
+  keywords: string[]
+  urls: string[]
+  location: string
+  limit?: number
+  extraInput: string // raw JSON text, parsed when scraping
+}
+
+export type ScraperParams = FacebookScraperParams | InstagramScraperParams | LinkedinScraperParams | {}
 
 /* ═══════════════════════════════════════════════
    SOURCE REGISTRY
@@ -113,6 +141,15 @@ export interface SourceConfig {
   scanChips: readonly string[]
   suggestedQueries: readonly string[]
   scrapFn?: (data: any) => Promise<any>
+}
+
+const scrapLinkedinWithParams = (p: LinkedinScraperParams) => {
+  let extraInput: Record<string, any> | undefined
+  if (p.extraInput?.trim()) {
+    try { extraInput = JSON.parse(p.extraInput) } catch { return Promise.resolve(null) } // invalid JSON → button shows "Failed"
+  }
+  const { extraInput: _omit, ...rest } = p
+  return scrapNewLinkedinContent({ ...rest, ...(extraInput && { extraInput }) })
 }
 
 const SOURCE_REGISTRY: SourceConfig[] = [
@@ -155,6 +192,26 @@ const SOURCE_REGISTRY: SourceConfig[] = [
     ],
     suggestedQueries: [],
     scrapFn: scrapNewInstaPosts,
+  },
+  {
+    id: 'linkedin',
+    label: 'LinkedIn',
+    color: '#0A66C2',
+    colorSoft: 'rgba(10,102,194,0.09)',
+    fetchSteps: [
+      'Connecting to LinkedIn data…',
+      'Loading saved content…',
+      'Reading profiles & posts…',
+      'Scoring opportunities…',
+      'Packaging insights…',
+    ],
+    scanChips: [
+      'Profiles', 'Job titles', 'Companies',
+      'Locations', 'Posts', 'Engagement',
+      'Intent mining', 'Opportunity score',
+    ],
+    suggestedQueries: [],
+    scrapFn: scrapLinkedinWithParams,
   },
   {
     id: 'reddit',
@@ -365,12 +422,19 @@ const InstagramBrandIcon = ({ size = 18 }: { size?: number }) => (
   </svg>
 )
 
+const LinkedinBrandIcon = ({ size = 18 }: { size?: number }) => (
+  <svg width={size} height={size} viewBox="0 0 20 20" fill="none">
+    <rect width="20" height="20" rx="4" fill="#0A66C2" />
+    <path d="M5.2 8h1.9v6.2H5.2V8zm.95-3a1.1 1.1 0 110 2.2 1.1 1.1 0 010-2.2zM8.3 8h1.8v.85c.25-.47.87-1 1.8-1 1.9 0 2.25 1.25 2.25 2.9v3.45h-1.9v-3.06c0-.73-.01-1.67-1.02-1.67-1.02 0-1.18.8-1.18 1.62v3.11H8.3V8z" fill="white" />
+  </svg>
+)
+
 const SourceBrandIcon = ({ source, size = 18 }: { source: SourceType; size?: number }) => {
   if (source === 'reddit') return <RedditBrandIcon size={size} />
   if (source === 'instagram') return <InstagramBrandIcon size={size} />
+  if (source === 'linkedin') return <LinkedinBrandIcon size={size} />
   return <FacebookBrandIcon size={size} />
 }
-
 /* ═══════════════════════════════════════════════
    WARNING BANNER
 ═══════════════════════════════════════════════ */
@@ -744,6 +808,72 @@ const InstagramParamsPanel = ({ params, onChange, color, colorSoft }: InstagramP
   </div>
 )
 
+interface LinkedinParamsPanelProps {
+  params: LinkedinScraperParams
+  onChange: (p: LinkedinScraperParams) => void
+  color: string
+  colorSoft: string
+}
+
+const LinkedinParamsPanel = ({ params, onChange, color, colorSoft }: LinkedinParamsPanelProps) => {
+  const [showAdvanced, setShowAdvanced] = useState(false)
+  let jsonInvalid = false
+  if (params.extraInput.trim()) { try { JSON.parse(params.extraInput) } catch { jsonInvalid = true } }
+
+  return (
+    <div className="flex flex-col gap-2.5 px-4 py-3" style={{ background: '#fafbfc', borderBottom: '1px solid #f1f5f9' }}>
+      <div className="flex items-start gap-3">
+        <div className="flex-1">
+          <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">
+            Keywords / job titles <span className="font-normal normal-case tracking-normal text-slate-300">(Enter to add)</span>
+          </p>
+          <ChipInput chips={params.keywords} onChange={keywords => onChange({ ...params, keywords })}
+            placeholder="real estate investor, property dealer…" color={color} colorSoft={colorSoft} />
+        </div>
+        <div style={{ width: 150 }}>
+          <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">Location</p>
+          <input type="text" value={params.location}
+            onChange={e => onChange({ ...params, location: e.target.value })}
+            placeholder="Jaipur, India"
+            className="w-full px-2 py-1.5 rounded-lg text-[11px] text-slate-700 outline-none"
+            style={{ background: '#f8fafc', border: `1px solid ${color}22`, height: 32 }} />
+        </div>
+        <NumberField label="Limit" value={params.limit} min={1} max={500} color={color}
+          onChange={limit => onChange({ ...params, limit })} />
+      </div>
+
+      <div>
+        <p className="text-[9.5px] font-bold uppercase tracking-widest text-slate-400 mb-1">
+          Profile / post URLs <span className="font-normal normal-case tracking-normal text-slate-300">(optional — overrides keywords)</span>
+        </p>
+        <ChipInput chips={params.urls} onChange={urls => onChange({ ...params, urls })}
+          placeholder="https://linkedin.com/in/…" color={color} colorSoft={colorSoft} />
+      </div>
+
+      <div>
+        <button onClick={() => setShowAdvanced(v => !v)}
+          className="text-[10px] font-semibold flex items-center gap-1"
+          style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#94a3b8' }}>
+          Advanced actor input (JSON)
+          <span style={{ transform: showAdvanced ? 'rotate(180deg)' : 'none', display: 'inline-flex', transition: 'transform 200ms' }}>
+            <ChevronDownIcon size={9} />
+          </span>
+        </button>
+        {showAdvanced && (
+          <>
+            <textarea value={params.extraInput}
+              onChange={e => onChange({ ...params, extraInput: e.target.value })}
+              rows={3} placeholder='{"postedLimit": "week"}'
+              className="w-full mt-1.5 px-2 py-1.5 rounded-lg text-[10.5px] font-mono text-slate-700 outline-none resize-none"
+              style={{ background: '#f8fafc', border: `1px solid ${jsonInvalid ? '#ef4444' : color + '22'}` }} />
+            {jsonInvalid && <p className="text-[9.5px] mt-0.5" style={{ color: '#ef4444' }}>Invalid JSON, so the scrape will fail until fixed.</p>}
+          </>
+        )}
+      </div>
+    </div>
+  )
+}
+
 /* ═══════════════════════════════════════════════
    SCRAPE NEW DATA BUTTON
 ═══════════════════════════════════════════════ */
@@ -844,7 +974,7 @@ const MediaGallery = ({ media }: { media: string[] }) => {
   const [lightbox, setLightbox] = useState<string | null>(null)
 
   const imageUrls = media.filter(url =>
-    /\.(jpg|jpeg|png|gif|webp)/i.test(url) || url.includes('fbcdn.net')
+    /\.(jpg|jpeg|png|gif|webp)/i.test(url) || url.includes('fbcdn.net') || url.includes('licdn.com')
   )
   if (imageUrls.length === 0) return null
 
@@ -1210,11 +1340,117 @@ const InstagramPostCard = ({
   )
 }
 
+const LinkedinContentCard = ({
+  post, index, selected, onToggle, alreadySaved,
+}: { post: LinkedinContent; index: number; selected: boolean; onToggle: () => void; alreadySaved: boolean }) => {
+  const [expanded, setExpanded] = useState(false)
+  const [imgFailed, setImgFailed] = useState(false)
+  const isProfile = post.contentType === 'profile'
+  const text = post.text ?? ''
+  const hasText = text.trim().length > 0
+  const isLong = text.length > 160
+  const shown = expanded || !isLong ? text : text.slice(0, 160) + '…'
+  const name = post.name && post.name !== 'unknown' ? post.name : 'LinkedIn Member'
+  const role = [post.jobTitle, post.company].filter(Boolean).join(' at ')
+  const date = post.postedAt ?? post.scrapedAt
+
+  return (
+    <div
+      className="rounded-xl overflow-hidden w-full max-w-[800px] mx-auto transition-all"
+      onClick={() => { if (!alreadySaved) onToggle() }}
+      style={{
+        background: selected ? 'rgba(10,102,194,0.03)' : '#fafbfc',
+        border: `1px solid ${selected ? 'rgba(10,102,194,0.25)' : alreadySaved ? 'rgba(16,185,129,0.2)' : '#f1f5f9'}`,
+        animation: 'sm-cardstream .32s ease both',
+        animationDelay: `${index * 50}ms`,
+        cursor: alreadySaved ? 'default' : 'pointer',
+      }}
+    >
+      <div className="px-3.5 pt-3 pb-2">
+        <div className="flex items-start gap-2 mb-2">
+          <SelectionRing selected={selected} onToggle={onToggle} color="#0A66C2" alreadySaved={alreadySaved} />
+          {post.photo && !imgFailed ? (
+            <img src={post.photo} alt={name} onError={() => setImgFailed(true)}
+              className="w-9 h-9 rounded-full flex-shrink-0 object-cover" />
+          ) : (
+            <div className="w-9 h-9 rounded-full flex-shrink-0 flex items-center justify-center text-[11px] font-bold text-white"
+              style={{ background: 'linear-gradient(135deg,#0A66C2,#378fe9)' }}>
+              {name.charAt(0).toUpperCase()}
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <div className="flex items-center gap-1.5">
+              <p className="text-[11.5px] font-semibold text-slate-800 leading-none truncate">{name}</p>
+              <span className="px-1.5 py-0.5 rounded text-[8.5px] font-bold uppercase tracking-wide flex-shrink-0"
+                style={{ background: 'rgba(10,102,194,0.08)', color: '#0A66C2' }}>
+                {isProfile ? 'Profile' : 'Post'}
+              </span>
+            </div>
+            {post.headline && (
+              <p className="text-[10px] text-slate-500 mt-1 leading-snug sm-line-clamp">{post.headline}</p>
+            )}
+            {isProfile && (role || post.location) && (
+              <div className="flex items-center gap-2 flex-wrap mt-1">
+                {role && <span className="text-[9.5px] font-medium text-slate-600">{role}</span>}
+                {post.location && (
+                  <span className="flex items-center gap-1 text-[9.5px] text-slate-400">
+                    <MapPinIcon />{post.location}
+                  </span>
+                )}
+              </div>
+            )}
+            {!isProfile && date && <p className="text-[9px] text-slate-400 mt-0.5">{fmtDate(date)}</p>}
+          </div>
+          <a href={post.url} target="_blank" rel="noopener noreferrer"
+            onClick={e => e.stopPropagation()}
+            className="flex-shrink-0 opacity-50 hover:opacity-90 transition-opacity">
+            <ExternalIcon />
+          </a>
+        </div>
+
+        {hasText && (
+          <p className="text-[11px] leading-relaxed text-slate-500 mb-2 whitespace-pre-line">
+            {shown}
+            {isLong && (
+              <button onClick={e => { e.stopPropagation(); setExpanded(v => !v) }}
+                className="ml-1 text-[10px] font-semibold"
+                style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#0A66C2' }}>
+                {expanded ? ' less' : ' more'}
+              </button>
+            )}
+          </p>
+        )}
+        {!isProfile && post.media && post.media.length > 0 && <MediaGallery media={post.media} />}
+      </div>
+
+      <div className="flex items-center gap-3 px-3.5 py-2" style={{ borderTop: '0.5px solid #f1f5f9', background: '#fff' }}>
+        {!isProfile && (
+          <>
+            <span className="flex items-center gap-1 text-[10px] font-semibold" style={{ color: '#0A66C2' }}>
+              <GrLike />{fmtNum(post.likes ?? 0)}
+            </span>
+            <span className="flex items-center gap-0.5 text-[10px] text-slate-400"><ChatBubbleIcon />{fmtNum(post.comments ?? 0)}</span>
+            <span className="flex items-center gap-0.5 text-[10px] text-slate-400"><ShareIcon />{fmtNum(post.shares ?? 0)}</span>
+          </>
+        )}
+        <a href={post.url} target="_blank" rel="noopener noreferrer"
+          onClick={e => e.stopPropagation()}
+          className="ml-auto text-[9px] font-semibold"
+          style={{ color: '#0A66C2', textDecoration: 'none' }}>
+          {isProfile ? 'View profile ↗' : 'View post ↗'}
+        </a>
+      </div>
+    </div>
+  )
+}
+
 const PostCard = ({ post, source, index, selected, onToggle, alreadySaved }: PostCardProps) => {
   if (source === 'facebook')
     return <FacebookPostCard post={post as FacebookPost} index={index} selected={selected} onToggle={onToggle} alreadySaved={alreadySaved} />
   if (source === 'instagram')
     return <InstagramPostCard post={post as FacebookPost} index={index} selected={selected} onToggle={onToggle} alreadySaved={alreadySaved} />
+  if (source === 'linkedin')
+    return <LinkedinContentCard post={post as LinkedinContent} index={index} selected={selected} onToggle={onToggle} alreadySaved={alreadySaved} />
   return <RedditPostCard post={post as RedditPost} index={index} selected={selected} onToggle={onToggle} alreadySaved={alreadySaved} />
 }
 
@@ -1236,6 +1472,12 @@ const exportToCSV = (posts: SocialPost[], source: SourceType, query: string) => 
       const r = p as RedditPost
       return [i + 1, 'Reddit', `u/${r.author}`, r.title, r.text ?? '', r.upvotes, r.comments, 0, 0, r.url, '']
     }
+    if (source === 'linkedin') {
+      const l = p as LinkedinContent
+      const title = [l.headline, [l.jobTitle, l.company].filter(Boolean).join(' at '), l.location].filter(Boolean).join(' | ')
+      const d = l.postedAt ?? l.scrapedAt
+      return [i + 1, `LinkedIn ${l.contentType}`, l.name ?? '', title, l.text ?? '', l.likes ?? 0, l.comments ?? 0, l.shares ?? 0, l.engagementScore ?? 0, l.url, d ? fmtDate(d) : '']
+    }
     const f = p as FacebookPost
     return [i + 1, source === 'instagram' ? 'Instagram' : 'Facebook', f.author, f.title ?? '', f.text ?? '', f.likes, f.comments, f.shares, f.engagementScore, f.url, f.createdAt ? fmtDate(f.createdAt) : '']
   })
@@ -1252,7 +1494,7 @@ const exportToCSV = (posts: SocialPost[], source: SourceType, query: string) => 
 const exportToPDF = (posts: SocialPost[], insights: SocialInsights, source: SourceType, query: string, warning: string | null) => {
   const sourceLabel = source.charAt(0).toUpperCase() + source.slice(1)
   const dateStr = new Date().toLocaleDateString([], { day: 'numeric', month: 'long', year: 'numeric' })
-  const brandColor = source === 'reddit' ? '#FF4500' : source === 'instagram' ? '#EE2A7B' : '#1877F2'
+  const brandColor = source === 'reddit' ? '#FF4500' : source === 'instagram' ? '#EE2A7B' : source === 'linkedin' ? '#0A66C2' : '#1877F2'
 
   const clip = (s: unknown, n: number) => {
     const str = String(s ?? '')
@@ -1263,6 +1505,11 @@ const exportToPDF = (posts: SocialPost[], insights: SocialInsights, source: Sour
     if (source === 'reddit') {
       const r = p as RedditPost
       return `<tr><td>${i + 1}</td><td>u/${esc(r.author)}</td><td>${esc(clip(r.title, 80))}</td><td style="text-align:center">${esc(r.upvotes)}</td><td style="text-align:center">${esc(r.comments)}</td><td><a href="${safeUrl(r.url)}">View ↗</a></td></tr>`
+    }
+    if (source === 'linkedin') {
+      const l = p as LinkedinContent
+      const body = l.contentType === 'profile' ? [l.headline, l.company, l.location].filter(Boolean).join(' · ') : l.text
+      return `<tr><td>${i + 1}</td><td>${esc(l.name ?? '—')}</td><td>${esc(clip(body, 80))}</td><td style="text-align:center">${esc(l.likes ?? 0)}</td><td style="text-align:center">${esc(l.comments ?? 0)}</td><td><a href="${safeUrl(l.url)}">View ↗</a></td></tr>`
     }
     const f = p as FacebookPost
     return `<tr><td>${i + 1}</td><td>${esc(f.author ?? '—')}</td><td>${esc(clip(f.text, 80))}</td><td style="text-align:center">${esc(f.likes)}</td><td style="text-align:center">${esc(f.comments)}</td><td><a href="${safeUrl(f.url)}">View ↗</a></td></tr>`
@@ -1862,12 +2109,14 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
   /* ── Per-source scraper params ── */
   const [fbParams, setFbParams] = useState<FacebookScraperParams>({ groupUrls: [] })
   const [igParams, setIgParams] = useState<InstagramScraperParams>({ hashtags: [] })
+  const [liParams, setLiParams] = useState<LinkedinScraperParams>({ keywords: [], urls: [], location: '', extraInput: '' })
   const [showParams, setShowParams] = useState(false)
 
   const activeScraperParams: ScraperParams =
     cfg.id === 'facebook' ? fbParams :
       cfg.id === 'instagram' ? igParams :
-        {}
+        cfg.id === 'linkedin' ? liParams :
+          {}
 
   const clearTimersFor = (id: string) => {
     timersRef.current.get(id)?.forEach(clearTimeout)
@@ -2005,7 +2254,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
     }, delay)
     timers.push(finish)
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [cfg, fetchFn, mode, updateMsg, fbParams, igParams])
+  }, [cfg, fetchFn, mode, updateMsg, fbParams, igParams, liParams])
 
   const handleRerun = useCallback((query: string) => { runFetch(query) }, [runFetch])
 
@@ -2045,7 +2294,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
 
   return (
 
-<div className=" flex flex-col h-full overflow-hidden" style={{ background: '#f8fafc' }}>
+    <div className=" flex flex-col h-full overflow-hidden" style={{ background: '#f8fafc' }}>
       {/* Facebook / Instagram toolbar */}
       {isButtonMode && (
         <div>
@@ -2073,7 +2322,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
                 title="Configure scrape parameters"
                 className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[10px] font-semibold transition-all"
                 style={{
-                  background: showParams ? (cfg.id === 'instagram' ? 'rgba(238,42,123,0.07)' : 'rgba(24,119,242,0.07)') : 'transparent',
+                  background: showParams ? cfg.colorSoft : 'transparent',
                   border: `1px solid ${showParams ? cfg.color + '33' : '#e2e8f0'}`,
                   color: showParams ? cfg.color : '#94a3b8',
                   cursor: 'pointer',
@@ -2081,10 +2330,13 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
                 }}
               >
                 <SettingsIcon color={showParams ? cfg.color : '#94a3b8'} size={11} />
-                {cfg.id === 'facebook'
-                  ? (fbParams.groupUrls.length > 0 || fbParams.limit || fbParams.days ? <span style={{ color: cfg.color }}>configured</span> : 'configure')
-                  : (igParams.hashtags.length > 0 || igParams.limit || igParams.days ? <span style={{ color: cfg.color }}>configured</span> : 'configure')
-                }
+                {(cfg.id === 'facebook'
+                  ? fbParams.groupUrls.length > 0 || fbParams.limit || fbParams.days
+                  : cfg.id === 'instagram'
+                    ? igParams.hashtags.length > 0 || igParams.limit || igParams.days
+                    : liParams.keywords.length > 0 || liParams.urls.length > 0 || liParams.location || liParams.limit || liParams.extraInput)
+                  ? <span style={{ color: cfg.color }}>configured</span>
+                  : 'configure'}
               </button>
               <ScrapeNewDataButton
                 onScraped={handlePostScrape}
@@ -2099,7 +2351,7 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
           </div>
 
           <div style={{
-            maxHeight: showParams ? 140 : 0,
+            maxHeight: showParams ? 320 : 0,
             overflow: 'hidden',
             transition: 'max-height 280ms cubic-bezier(0.4,0,0.2,1)',
           }}>
@@ -2115,6 +2367,14 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
               <InstagramParamsPanel
                 params={igParams}
                 onChange={setIgParams}
+                color={cfg.color}
+                colorSoft={cfg.colorSoft}
+              />
+            )}
+            {cfg.id === 'linkedin' && (
+              <LinkedinParamsPanel
+                params={liParams}
+                onChange={setLiParams}
                 color={cfg.color}
                 colorSoft={cfg.colorSoft}
               />
@@ -2215,12 +2475,12 @@ const ScraperWorkspace = ({ cfg, fetchFn, defaultQuery, mode = 'query' }: Scrape
       ) : null}
 
       {showApifySetup && apifyBlocked && (
-  <ApifySetupModal
-    state={apifyState as 'none' | 'disabled'}
-    color={cfg.color}
-    onClose={() => setShowApifySetup(false)}
-  />
-)}
+        <ApifySetupModal
+          state={apifyState as 'none' | 'disabled'}
+          color={cfg.color}
+          onClose={() => setShowApifySetup(false)}
+        />
+      )}
     </div>
   )
 }
@@ -2257,6 +2517,14 @@ export const InstagramScrapper = ({ defaultQuery }: ScraperProps) => (
   />
 )
 
+export const LinkedinScrapper = ({ defaultQuery }: ScraperProps) => (
+  <ScraperWorkspace
+    cfg={getSourceConfig('linkedin')}
+    fetchFn={getLinkedinContent as (q?: string, p?: ScraperParams) => Promise<SocialData | null>}
+    mode="button"
+  />
+)
+
 /* ═══════════════════════════════════════════════
    SOURCE NAV ITEM
 ═══════════════════════════════════════════════ */
@@ -2287,6 +2555,7 @@ const SourceNavItem = ({
       <p className="text-[9.5px] text-slate-400 mt-0.5">
         {cfg.id === 'facebook' && 'Group posts & listings'}
         {cfg.id === 'instagram' && 'Reels, posts & hashtags'}
+        {cfg.id === 'linkedin' && 'Profiles & posts'}
         {cfg.id === 'reddit' && 'Community discussions'}
       </p>
     </div>
@@ -2318,6 +2587,7 @@ const SocialMiningAgentWorkspace = ({
   const scrapers: { source: SourceType; Component: React.FC<ScraperProps> }[] = [
     { source: 'facebook', Component: FacebookScrapper },
     { source: 'instagram', Component: InstagramScrapper },
+    { source: 'linkedin', Component: LinkedinScrapper },
     { source: 'reddit', Component: RedditScrapper },
   ]
 
