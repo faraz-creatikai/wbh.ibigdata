@@ -5,6 +5,7 @@ export interface ApifyConfigItem {
   tokenLast4: string
   facebookActorId: string
   instagramActorId: string
+  linkedinActorId: string
   isActive: boolean
   isDefault: boolean
   lastUsedAt: string | null
@@ -12,11 +13,13 @@ export interface ApifyConfigItem {
   updatedAt: string
 }
 
+
 export interface ApifyConfigPayload {
   name?: string
   apiToken?: string // only sent when creating or replacing the token
   facebookActorId?: string
   instagramActorId?: string
+  linkedinActorId?: string
   isActive?: boolean
   isDefault?: boolean
 }
