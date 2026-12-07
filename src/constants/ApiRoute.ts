@@ -1,5 +1,5 @@
-export const BASE_URL = "https://apidomain.ibigdata.in/api";
-export const API_URL = "https://apidomain.ibigdata.in";
+export const BASE_URL = "https://apiwbh.ibigdata.in/api";
+export const API_URL = "https://apiwbh.ibigdata.in";
 
 //http://localhost:5000
 //https://apiwbh.ibigdata.in
@@ -592,6 +592,25 @@ export const API_ROUTES = {
     SCHEDULE_BY_ID: (id: string, scheduleId: string) =>
       `${BASE_URL}/outreach-campaign/${id}/schedules/${scheduleId}`,
   },
+
+ OUTREACHCALLING: {
+    VOICES: `${BASE_URL}/outreach-calling/voices`,
+
+    AGENTS: {
+      BASE: `${BASE_URL}/outreach-calling/agents`,
+      LIST: (params?: string) =>
+        `${BASE_URL}/outreach-calling/agents${params ? `?${params}` : ""}`,
+      BY_ID: (id: string) => `${BASE_URL}/outreach-calling/agents/${id}`,
+    },
+
+    CALLS: {
+      START: `${BASE_URL}/outreach-calling/calls/start`,
+      LIST: (params?: string) =>
+        `${BASE_URL}/outreach-calling/calls${params ? `?${params}` : ""}`,
+      BY_ID: (id: string) => `${BASE_URL}/outreach-calling/calls/${id}`,
+    },
+  },
+
 
   CHANNELTRACKING: {
     STATS: (params: string) => `${BASE_URL}/channel-tracking/stats?${params}`,
