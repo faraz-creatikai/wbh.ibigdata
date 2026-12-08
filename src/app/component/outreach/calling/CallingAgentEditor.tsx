@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import toast, { Toaster } from "react-hot-toast"
-import { ArrowLeft, Loader2, Mic, Phone, PhoneOff, Send, Square, User, MessageSquare, Settings2, PhoneForwarded } from "lucide-react"
+import { ArrowLeft, Check, ChevronDown, Loader2, Mic, Phone, PhoneOff, Search, Send, Square, User, MessageSquare, Settings2, PhoneForwarded } from "lucide-react"
 import {
     getOutreachAgents, getOutreachVoices, createOutreachAgent, updateOutreachAgent,
     startOutreachCall, getOutreachCalls,
@@ -15,6 +15,41 @@ import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE } from "@/app/utils/countryCodes"
 
 const LIST = "/outreach/calling/agents"
 const MODEL = "sarvam-105b-conversations"
+
+// =====================================================================
+// VOICE LIST ORDER  <-- edit this block to change the voice dropdown
+// =====================================================================
+// Voices show in the dropdown in the order listed here.
+// Write each as "Name" or "Name|language" (use the language when two voices share a name,
+// e.g. "Simran|hi" and "Simran|en"). A name without a language matches every voice with that name.
+// Voices not listed here appear after these, in the order the API returns them.
+// To move a voice: cut its line and paste it where you want it.
+const VOICE_ORDER = [
+    "Simran|hi",
+    "Aarav|En",
+    "Priya M1",
+    "Anika M1",
+    "Riya M1",
+    "Kavya M1",
+]
+
+// Voice pre-selected for NEW agents (same "Name|language" format).
+// Falls back to the first voice in the dropdown if not found.
+const DEFAULT_VOICE = "Simran|hi"
+
+const voiceMatches = (entry: string, v: OutreachVoice) => {
+    const [name, lang] = entry.split("|").map((x) => x.trim().toLowerCase())
+    return v.name.toLowerCase() === name && (!lang || v.language.toLowerCase() === lang)
+}
+const sortVoices = (list: OutreachVoice[]) => {
+    const rank = (v: OutreachVoice) => {
+        const i = VOICE_ORDER.findIndex((e) => voiceMatches(e, v))
+        return i === -1 ? VOICE_ORDER.length : i
+    }
+    return [...list].sort((a, b) => rank(a) - rank(b)) // stable: unlisted voices keep API order
+}
+const defaultVoiceId = (sorted: OutreachVoice[]) =>
+    (sorted.find((v) => voiceMatches(DEFAULT_VOICE, v)) || sorted[0])?.id || ""
 const START = "### CALL ACTIONS (managed from the Call Actions panel)"
 const END = "### END CALL ACTIONS"
 const END_P = "- END THE CALL when: ", END_S = " -> finish your reply with [END_CALL]"
@@ -72,12 +107,97 @@ const toPayload = (f: Form): string | CreateOutreachAgentPayload => {
 const input = "w-full rounded-xl border border-slate-200 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder:text-slate-400 shadow-sm transition focus:border-[var(--color-primary)] focus:outline-none focus:ring-4 focus:ring-[var(--color-primary-lighter)]"
 const primary = "inline-flex items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[var(--color-primary-dark)] disabled:opacity-40 cursor-pointer disabled:cursor-default"
 
+type Opt = { value: string; label: string; hint?: string }
+
+// Searchable dropdown. Click to open, type to filter, arrow keys + Enter to pick, Esc to close.
+const Combo = ({ value, options, onChange, searchable = true, placeholder = "Select" }: {
+    value: string; options: Opt[]; onChange: (v: string) => void; searchable?: boolean; placeholder?: string
+}) => {
+    const [open, setOpen] = useState(false)
+    const [q, setQ] = useState("")
+    const [hi, setHi] = useState(0)
+    const root = useRef<HTMLDivElement>(null)
+    const list = useRef<HTMLUListElement>(null)
+    const search = useRef<HTMLInputElement>(null)
+
+    const term = q.trim().toLowerCase()
+    const shown = term ? options.filter((o) => `${o.label} ${o.hint || ""}`.toLowerCase().includes(term)) : options
+    const cur = options.find((o) => o.value === value)
+
+    const close = () => { setOpen(false); setQ("") }
+    const pick = (o?: Opt) => { if (o) onChange(o.value); close() }
+    const openList = () => {
+        setHi(Math.max(0, options.findIndex((o) => o.value === value)))
+        setOpen(true)
+    }
+
+    useEffect(() => {
+        if (!open) return
+        const out = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) close() }
+        document.addEventListener("mousedown", out)
+        return () => document.removeEventListener("mousedown", out)
+    }, [open])
+
+    useEffect(() => { if (open) search.current?.focus() }, [open])
+    useEffect(() => { list.current?.children[hi]?.scrollIntoView({ block: "nearest" }) }, [hi, open])
+
+    const onKey = (e: React.KeyboardEvent) => {
+        if (e.key === "ArrowDown") { e.preventDefault(); if (!open) openList(); else setHi((i) => Math.min(i + 1, shown.length - 1)) }
+        else if (e.key === "ArrowUp") { e.preventDefault(); setHi((i) => Math.max(i - 1, 0)) }
+        else if (e.key === "Enter" && open) { e.preventDefault(); pick(shown[hi]) }
+        else if (e.key === "Escape" && open) { e.preventDefault(); close() }
+        else if (e.key === "Tab") close()
+    }
+
+    return (
+        <div ref={root} className="relative" onKeyDown={onKey}>
+            <button type="button" aria-haspopup="listbox" aria-expanded={open} onClick={() => (open ? close() : openList())}
+                className={`${input} flex items-center justify-between gap-2 text-left cursor-pointer ${open ? "!border-[var(--color-primary)] !ring-4 !ring-[var(--color-primary-lighter)]" : ""}`}>
+                <span className="flex min-w-0 items-baseline gap-2">
+                    <span className={`truncate ${cur ? "" : "text-slate-400"}`}>{cur?.label || placeholder}</span>
+                    {cur?.hint && <span className="truncate text-xs text-slate-400">{cur.hint}</span>}
+                </span>
+                <ChevronDown size={16} className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+            </button>
+
+            {open && (
+                <div className="absolute left-0 right-0 top-full z-30 mt-1.5 overflow-hidden rounded-xl border border-slate-200 bg-white shadow-xl">
+                    {searchable && (
+                        <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+                            <Search size={14} className="shrink-0 text-slate-400" />
+                            <input ref={search} value={q} onChange={(e) => { setQ(e.target.value); setHi(0) }} placeholder="Search..."
+                                className="w-full bg-transparent text-sm text-slate-900 placeholder:text-slate-400 focus:outline-none" />
+                        </div>
+                    )}
+                    <ul ref={list} role="listbox" className="max-h-60 overflow-y-auto p-1">
+                        {!shown.length && <li className="px-3 py-6 text-center text-xs text-slate-400">No match</li>}
+                        {shown.map((o, i) => {
+                            const sel = o.value === value
+                            return (
+                                <li key={o.value} role="option" aria-selected={sel}
+                                    onMouseEnter={() => setHi(i)} onMouseDown={(e) => e.preventDefault()} onClick={() => pick(o)}
+                                    className={`flex cursor-pointer items-center justify-between gap-3 rounded-lg px-3 py-2 text-sm ${i === hi ? "bg-[var(--color-primary-lighter)]" : ""} ${sel ? "font-semibold text-slate-900" : "text-slate-700"}`}>
+                                    <span className="flex min-w-0 items-baseline gap-2">
+                                        <span className="truncate">{o.label}</span>
+                                        {o.hint && <span className="truncate text-xs font-normal text-slate-400">{o.hint}</span>}
+                                    </span>
+                                    {sel && <Check size={15} className="shrink-0 text-[var(--color-primary)]" />}
+                                </li>
+                            )
+                        })}
+                    </ul>
+                </div>
+            )}
+        </div>
+    )
+}
+
 const Field = ({ label, hint, children }: { label: string; hint?: string; children: React.ReactNode }) => (
-    <label className="block">
+    <div className="block">
         <span className="mb-1.5 block text-[13px] font-semibold text-slate-700">{label}</span>
         {children}
         {hint && <span className="mt-1.5 block text-xs text-slate-500">{hint}</span>}
-    </label>
+    </div>
 )
 
 const Section = ({ icon: Icon, title, sub, children }: { icon: React.ElementType; title: string; sub: string; children: React.ReactNode }) => (
@@ -173,12 +293,12 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
         alive.current = true
         Promise.all([getOutreachAgents(), getOutreachVoices()]).then(([a, v]) => {
             if (!alive.current) return
-            const list = v.data || []
+            const list = sortVoices(v.data || [])
             setVoices(list)
             const agent = agentId ? a.data?.find((x) => String(x.id) === agentId) : null
             if (agentId && !agent) setMissing(true)
-            const priya = list.find((x) => x.name.toLowerCase().includes("priya") && x.model === "m1")
-            const next = agent ? { ...fromAgent(agent), ...(list.some((x) => x.id === agent.ttsVoiceId) ? {} : { ttsVoiceId: priya?.id || list[0]?.id || "" }) } : { ...EMPTY, ttsVoiceId: priya?.id || list[0]?.id || "" }
+            const dflt = defaultVoiceId(list)
+            const next = agent ? { ...fromAgent(agent), ...(list.some((x) => x.id === agent.ttsVoiceId) ? {} : { ttsVoiceId: dflt }) } : { ...EMPTY, ttsVoiceId: dflt }
             setForm(next)
             setSaved(JSON.stringify(next))
             setLoading(false)
@@ -337,15 +457,14 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
                         </Field>
                         <div className="grid gap-4 sm:grid-cols-2">
                             <Field label="Language">
-                                <select className={input} value={form.language} onChange={(e) => set({ language: e.target.value })}>
-                                    <option value="hinglish">Hinglish (natural conversational)</option>
-                                    <option value="en">English</option>
-                                </select>
+                                <Combo searchable={false} value={form.language} onChange={(language) => set({ language })} options={[
+                                    { value: "hinglish", label: "Hinglish", hint: "natural conversational" },
+                                    { value: "en", label: "English" },
+                                ]} />
                             </Field>
                             <Field label="Voice">
-                                <select className={input} value={form.ttsVoiceId} onChange={(e) => set({ ttsVoiceId: e.target.value })}>
-                                    {voices.map((v) => <option key={v.id} value={v.id}>{v.name} ({v.language}, {v.model})</option>)}
-                                </select>
+                                <Combo value={form.ttsVoiceId} onChange={(ttsVoiceId) => set({ ttsVoiceId })} placeholder="Select a voice"
+                                    options={voices.map((v) => ({ value: v.id, label: v.name, hint: `${v.language} · ${v.model}` }))} />
                             </Field>
                         </div>
                         <p className="text-xs text-slate-500">Conversation model: Sarvam 105B Conversations</p>
