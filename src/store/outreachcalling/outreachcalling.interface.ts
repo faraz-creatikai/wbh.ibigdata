@@ -25,6 +25,10 @@ export interface OutreachVoiceAgent {
   greetingMessage: string | null
   systemPrompt: string
   maxDurationSec: number
+  // call control (null = off)
+  maxCallDurationSec: number | null
+  transferNumber: string | null
+  transferAfterSec: number | null
   isActive: boolean
   createdAt: string
   updatedAt: string
@@ -37,6 +41,10 @@ export interface CreateOutreachAgentPayload {
   llmModel?: string
   greetingMessage?: string | null
   systemPrompt: string
+  // call control: send null/"" to turn off
+  maxCallDurationSec?: number | string | null
+  transferNumber?: string | null
+  transferAfterSec?: number | string | null
 }
 
 export interface UpdateOutreachAgentPayload {
@@ -47,6 +55,9 @@ export interface UpdateOutreachAgentPayload {
   greetingMessage?: string | null
   systemPrompt?: string
   isActive?: boolean
+  maxCallDurationSec?: number | string | null
+  transferNumber?: string | null
+  transferAfterSec?: number | string | null
 }
 
 export type OutreachCallMode = "AI" | "MANUAL" | "WEB_TEST"
@@ -79,6 +90,9 @@ export interface OutreachCallLog {
     ttsVoiceId?: string
     language?: string
     llmModel?: string
+    maxCallDurationSec?: number | null
+    transferNumber?: string | null
+    transferAfterSec?: number | null
   } | null
   mode: OutreachCallMode
   status: OutreachCallStatus
@@ -88,6 +102,8 @@ export interface OutreachCallLog {
   transcript: OutreachTranscriptTurn[] | null
   summary?: string | null
   recordingUrl?: string | null
+  // how the call ended, e.g. "Transferred to +91... (auto after 60s)", "Auto-cut: max call duration 300s reached", "Ended by script"
+  notes?: string | null
   estimatedCostInr: number | null
   createdAt: string
   updatedAt: string
@@ -113,4 +129,13 @@ export interface ListOutreachCallsParams {
   batchId?: string
   status?: OutreachCallStatus
   limit?: number
+}
+export type OutreachEndKind = "transferred" | "cut" | "script" | null
+
+export const getEndKind = (notes?: string | null): OutreachEndKind => {
+  if (!notes) return null
+  if (/^transferred/i.test(notes)) return "transferred"
+  if (/^auto-cut/i.test(notes)) return "cut"
+  if (/ended by script/i.test(notes)) return "script"
+  return null
 }

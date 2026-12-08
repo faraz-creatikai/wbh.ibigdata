@@ -28,6 +28,8 @@ import {
     X,
     CheckCircle2,
     AlertCircle,
+    PhoneForwarded,
+    Timer,
 } from "lucide-react"
 
 import { getCustomer } from "@/store/customer"
@@ -43,6 +45,7 @@ import {
     OutreachTranscriptTurn,
     OutreachVoice,
     OutreachVoiceAgent,
+    getEndKind,
 } from "@/store/outreachcalling/outreachcalling.interface"
 import {
     COUNTRY_CODES,
@@ -591,6 +594,90 @@ export default function OutreachCallingPage() {
                 </div>
             </div>
 
+            {/* ACTIVE AGENT STRIP (always visible) */}
+            <div className="shrink-0 border-b border-slate-200 bg-[var(--color-primary-lighter)]/30 px-4 py-2.5">
+                {isAgentsLoading ? (
+                    <div className="flex items-center gap-2 text-xs text-slate-400">
+                        <Loader2 size={13} className="animate-spin" /> Loading active agent...
+                    </div>
+                ) : !selectedAgent ? (
+                    <div className="flex flex-wrap items-center gap-2 text-xs text-amber-700">
+                        <AlertCircle size={14} /> No active voice agent.
+                        <Link href="/outreach/calling/agents" className="font-bold underline">
+                            Create or enable one
+                        </Link>
+                    </div>
+                ) : (
+                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
+                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--color-primary-light)] bg-white p-1.5">
+                            <img src="/taskbot.png" alt={selectedAgent.name} className="h-full w-full object-contain" />
+                            <span
+                                className={`absolute -right-1 -bottom-1 h-3 w-3 rounded-full border-2 border-white ${socketStatus === "CONNECTED"
+                                        ? "bg-red-500 animate-pulse"
+                                        : selectedAgent.isActive
+                                            ? "bg-emerald-500"
+                                            : "bg-slate-400"
+                                    }`}
+                            />
+                        </div>
+
+                        <div className="min-w-0 flex-1">
+                            <div className="flex flex-wrap items-center gap-2">
+                                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Active agent</span>
+                                <h4 className="truncate text-sm font-extrabold text-slate-900">{selectedAgent.name}</h4>
+                                <span
+                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${socketStatus === "CONNECTED"
+                                            ? "bg-red-50 text-red-600 ring-red-200"
+                                            : socketStatus === "CONNECTING"
+                                                ? "bg-amber-50 text-amber-700 ring-amber-200"
+                                                : selectedAgent.isActive
+                                                    ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                                                    : "bg-slate-100 text-slate-600 ring-slate-200"
+                                        }`}
+                                >
+                                    {socketStatus === "CONNECTED"
+                                        ? `On a call · ${formatTimer(elapsedSec)}`
+                                        : socketStatus === "CONNECTING"
+                                            ? "Connecting"
+                                            : selectedAgent.isActive
+                                                ? "Active · Ready"
+                                                : "Disabled"}
+                                </span>
+                            </div>
+                            <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500">
+                                {selectedAgent.language} · {getVoiceName(selectedAgent.ttsVoiceId)} · {selectedAgent.llmModel}
+                            </p>
+                        </div>
+
+                        <div className="hidden sm:flex flex-wrap items-center gap-1.5">
+                            <span
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${selectedAgent.maxCallDurationSec
+                                        ? "bg-amber-50 text-amber-700 ring-amber-200"
+                                        : "bg-white text-slate-400 ring-slate-200"
+                                    }`}
+                            >
+                                <Timer size={11} />
+                                {selectedAgent.maxCallDurationSec
+                                    ? `Auto-cut at ${formatTimer(selectedAgent.maxCallDurationSec)}`
+                                    : "No auto-cut"}
+                            </span>
+                            <span
+                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${selectedAgent.transferNumber
+                                        ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
+                                        : "bg-white text-slate-400 ring-slate-200"
+                                    }`}
+                            >
+                                <PhoneForwarded size={11} />
+                                {selectedAgent.transferNumber
+                                    ? `Transfer → ${selectedAgent.transferNumber}${selectedAgent.transferAfterSec ? ` after ${selectedAgent.transferAfterSec}s` : ""
+                                    }`
+                                    : "No transfer"}
+                            </span>
+                        </div>
+                    </div>
+                )}
+            </div>
+
             {/* MAIN SPLIT WORKSPACE */}
             <div className="flex flex-1 min-h-0 flex-col lg:flex-row">
                 {/* ================= LEFT PANEL: CRM CUSTOMER LIST ================= */}
@@ -619,8 +706,8 @@ export default function OutreachCallingPage() {
                                     type="button"
                                     onClick={() => setSearchField(f)}
                                     className={`text-[10px] font-bold px-2.5 py-1 rounded-full transition-all border cursor-pointer ${searchField === f
-                                            ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]"
-                                            : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+                                        ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]"
+                                        : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
                                         }`}
                                 >
                                     {f}
@@ -666,8 +753,8 @@ export default function OutreachCallingPage() {
                                             key={cId}
                                             onClick={() => handleSelectCustomer(cId)}
                                             className={`flex items-start gap-3 p-3 rounded-xl cursor-pointer transition-all border ${isSelected
-                                                    ? "bg-[var(--color-primary-lighter)] border-[var(--color-primary-light)] shadow-2xs"
-                                                    : "bg-white border-transparent hover:border-slate-200"
+                                                ? "bg-[var(--color-primary-lighter)] border-[var(--color-primary-light)] shadow-2xs"
+                                                : "bg-white border-transparent hover:border-slate-200"
                                                 }`}
                                         >
                                             <Avatar name={c.customerName} />
@@ -829,7 +916,7 @@ export default function OutreachCallingPage() {
                                             ) : agents.length === 0 ? (
                                                 <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
                                                     No active agents.{" "}
-                                                    <Link href="/outreach-calling/agents" className="font-bold underline">
+                                                    <Link href="/outreach/calling/agents" className="font-bold underline">
                                                         Create one
                                                     </Link>
                                                 </div>
@@ -841,7 +928,7 @@ export default function OutreachCallingPage() {
                                                 >
                                                     {agents.map((a) => (
                                                         <option key={a.id} value={a.id}>
-                                                            {a.name} ({a.language})
+                                                            {a.name} ({a.language}){a.transferNumber ? " · transfer" : ""}{a.maxCallDurationSec ? " · auto-cut" : ""}
                                                         </option>
                                                     ))}
                                                 </select>
@@ -876,8 +963,8 @@ export default function OutreachCallingPage() {
                                                         type="button"
                                                         onClick={() => setCallMode(m.id)}
                                                         className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${callMode === m.id
-                                                                ? "bg-[var(--color-primary)] text-white"
-                                                                : "text-slate-600 hover:text-slate-900"
+                                                            ? "bg-[var(--color-primary)] text-white"
+                                                            : "text-slate-600 hover:text-slate-900"
                                                             }`}
                                                     >
                                                         {m.label}
@@ -941,8 +1028,8 @@ export default function OutreachCallingPage() {
                                                     >
                                                         <div
                                                             className={`max-w-[80%] rounded-2xl px-3.5 py-2 text-xs leading-relaxed ${turn.role === "assistant"
-                                                                    ? "border border-slate-200 bg-white text-slate-800"
-                                                                    : "bg-[var(--color-primary)] text-white"
+                                                                ? "border border-slate-200 bg-white text-slate-800"
+                                                                : "bg-[var(--color-primary)] text-white"
                                                                 }`}
                                                         >
                                                             {turn.text}
@@ -963,8 +1050,8 @@ export default function OutreachCallingPage() {
                                                     type="button"
                                                     onClick={toggleMicRecording}
                                                     className={`inline-flex items-center gap-1.5 rounded-xl px-3 py-2 text-xs font-bold cursor-pointer ${isRecording
-                                                            ? "bg-red-600 text-white animate-pulse"
-                                                            : "bg-[var(--color-primary-lighter)] text-[var(--color-primary)] hover:bg-[var(--color-primary-light)]"
+                                                        ? "bg-red-600 text-white animate-pulse"
+                                                        : "bg-[var(--color-primary-lighter)] text-[var(--color-primary)] hover:bg-[var(--color-primary-light)]"
                                                         }`}
                                                 >
                                                     {isRecording ? <Square size={13} /> : <Mic size={13} />}
@@ -1069,8 +1156,8 @@ export default function OutreachCallingPage() {
                                                         type="button"
                                                         onClick={() => setLogFilter(id)}
                                                         className={`text-xs font-bold px-3 py-1 rounded-full border transition-colors cursor-pointer ${logFilter === id
-                                                                ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]"
-                                                                : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
+                                                            ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]"
+                                                            : "bg-white text-slate-500 border-slate-200 hover:bg-slate-50"
                                                             }`}
                                                     >
                                                         {label}
@@ -1090,8 +1177,8 @@ export default function OutreachCallingPage() {
                                                             <div className="flex items-center gap-3 min-w-0">
                                                                 <span
                                                                     className={`w-9 h-9 rounded-full flex items-center justify-center shrink-0 ${isDone
-                                                                            ? "bg-emerald-50 text-emerald-600"
-                                                                            : "bg-red-50 text-red-600"
+                                                                        ? "bg-emerald-50 text-emerald-600"
+                                                                        : "bg-red-50 text-red-600"
                                                                         }`}
                                                                 >
                                                                     {isDone ? (
@@ -1120,6 +1207,16 @@ export default function OutreachCallingPage() {
                                                                     <p className="text-xs text-slate-500 truncate mt-0.5">
                                                                         {log.transcript?.[0]?.text || "No transcript recorded"}
                                                                     </p>
+                                                                    {getEndKind(log.notes) === "transferred" && (
+                                                                        <span className="mt-1 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                                                            <PhoneForwarded size={10} /> Transferred to human
+                                                                        </span>
+                                                                    )}
+                                                                    {getEndKind(log.notes) === "cut" && (
+                                                                        <span className="mt-1 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                                                            <Timer size={10} /> Auto-cut (max duration)
+                                                                        </span>
+                                                                    )}
                                                                 </div>
                                                             </div>
 
@@ -1173,6 +1270,13 @@ export default function OutreachCallingPage() {
                             </button>
                         </div>
 
+                        {viewingCall.notes && (
+                            <div className="border-b border-slate-200 bg-white px-5 py-2 text-xs">
+                                <span className="font-semibold text-slate-500">How it ended: </span>
+                                <span className="font-medium text-slate-800">{viewingCall.notes}</span>
+                            </div>
+                        )}
+
                         <div className="max-h-[65vh] overflow-y-auto p-5 space-y-3 bg-slate-50/40">
                             {!viewingCall.transcript || viewingCall.transcript.length === 0 ? (
                                 <p className="py-8 text-center text-sm text-slate-500">
@@ -1183,8 +1287,8 @@ export default function OutreachCallingPage() {
                                     <div
                                         key={idx}
                                         className={`rounded-2xl px-4 py-2.5 text-xs leading-relaxed ${turn.role === "assistant"
-                                                ? "border border-slate-200 bg-white text-slate-800"
-                                                : "ml-8 bg-[var(--color-primary)] text-white"
+                                            ? "border border-slate-200 bg-white text-slate-800"
+                                            : "ml-8 bg-[var(--color-primary)] text-white"
                                             }`}
                                     >
                                         <p className="text-[10px] font-bold uppercase opacity-75 mb-0.5">

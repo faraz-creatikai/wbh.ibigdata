@@ -15,6 +15,9 @@ import {
   Loader2,
   AlertTriangle,
   Sparkles,
+  PhoneForwarded,
+  PhoneOff,
+  Timer,
 } from "lucide-react"
 import {
   getOutreachAgents,
@@ -31,6 +34,60 @@ import {
 
 const DEFAULT_MODEL = "sarvam-105b-conversations"
 
+// ---------------------------------------------------------------------------
+// Call Actions are written into the system prompt as a small managed block.
+// Users never type tokens: they switch an action on and describe WHEN to use it.
+// ---------------------------------------------------------------------------
+const BLOCK_START = "### CALL ACTIONS (managed from the Call Actions panel)"
+const BLOCK_END = "### END CALL ACTIONS"
+const END_PREFIX = "- END THE CALL when: "
+const END_SUFFIX = " -> finish your reply with [END_CALL]"
+const TRF_PREFIX = "- TRANSFER TO A HUMAN when: "
+const TRF_SUFFIX = " -> finish your reply with [TRANSFER_CALL]"
+
+const splitActions = (prompt: string) => {
+  const start = prompt.indexOf(BLOCK_START)
+  const end = prompt.indexOf(BLOCK_END)
+  if (start === -1 || end === -1 || end < start) {
+    return { base: prompt, endWhen: "", transferWhen: "" }
+  }
+  const lines = prompt.slice(start, end).split(/\r?\n/)
+  const grab = (prefix: string, suffix: string) => {
+    const line = lines.find((l) => l.startsWith(prefix))
+    return line ? line.slice(prefix.length).replace(suffix, "").trim() : ""
+  }
+  return {
+    base: (prompt.slice(0, start) + prompt.slice(end + BLOCK_END.length)).trim(),
+    endWhen: grab(END_PREFIX, END_SUFFIX),
+    transferWhen: grab(TRF_PREFIX, TRF_SUFFIX),
+  }
+}
+
+const buildPrompt = (base: string, endWhen: string, transferWhen: string) => {
+  const one = (t: string) => t.trim().replace(/\s*\n\s*/g, " ")
+  const lines: string[] = []
+  if (endWhen.trim()) lines.push(END_PREFIX + one(endWhen) + END_SUFFIX)
+  if (transferWhen.trim()) lines.push(TRF_PREFIX + one(transferWhen) + TRF_SUFFIX)
+  if (!lines.length) return base.trim()
+  return `${base.trim()}\n\n${BLOCK_START}\n${lines.join("\n")}\n${BLOCK_END}`
+}
+
+const Toggle = ({ on, onChange, label }: { on: boolean; onChange: (v: boolean) => void; label: string }) => (
+  <button
+    type="button"
+    role="switch"
+    aria-checked={on}
+    aria-label={label}
+    onClick={() => onChange(!on)}
+    className={`relative h-5 w-9 shrink-0 rounded-full transition cursor-pointer ${on ? "bg-[var(--color-primary)]" : "bg-slate-300"}`}
+  >
+    <span className={`absolute top-0.5 h-4 w-4 rounded-full bg-white shadow transition-all ${on ? "left-[18px]" : "left-0.5"}`} />
+  </button>
+)
+
+const inputCls =
+  "w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-lighter)] focus:outline-none"
+
 const INITIAL_FORM: CreateOutreachAgentPayload = {
   name: "",
   language: "hinglish",
@@ -38,6 +95,9 @@ const INITIAL_FORM: CreateOutreachAgentPayload = {
   llmModel: DEFAULT_MODEL,
   greetingMessage: "",
   systemPrompt: "",
+  maxCallDurationSec: "",
+  transferNumber: "",
+  transferAfterSec: "",
 }
 
 export default function OutreachAgentsPage() {
@@ -61,6 +121,12 @@ export default function OutreachAgentsPage() {
 
   // Row toggle loading state
   const [togglingId, setTogglingId] = useState<string | null>(null)
+
+  // Call Actions panel state (switch on -> configure -> describe when)
+  const [endOn, setEndOn] = useState(false)
+  const [endWhen, setEndWhen] = useState("")
+  const [transferOn, setTransferOn] = useState(false)
+  const [transferWhen, setTransferWhen] = useState("")
 
   const sortedVoices = useMemo(() => {
     return [...voices].sort((a, b) => {
@@ -129,6 +195,10 @@ export default function OutreachAgentsPage() {
       ttsVoiceId: defaultVoiceId,
       llmModel: DEFAULT_MODEL,
     })
+    setEndOn(false)
+    setEndWhen("")
+    setTransferOn(false)
+    setTransferWhen("")
     setIsFormOpen(true)
   }
 
@@ -138,13 +208,22 @@ export default function OutreachAgentsPage() {
       ? agent.ttsVoiceId
       : defaultVoiceId
 
+    const parsed = splitActions(agent.systemPrompt || "")
+    setEndOn(!!parsed.endWhen || !!agent.maxCallDurationSec)
+    setEndWhen(parsed.endWhen)
+    setTransferOn(!!agent.transferNumber)
+    setTransferWhen(parsed.transferWhen)
+
     setForm({
       name: agent.name,
       language: agent.language || "hinglish",
       ttsVoiceId: validVoice,
       llmModel: DEFAULT_MODEL,
       greetingMessage: agent.greetingMessage || "",
-      systemPrompt: agent.systemPrompt,
+      systemPrompt: parsed.base,
+      maxCallDurationSec: agent.maxCallDurationSec ?? "",
+      transferNumber: agent.transferNumber ?? "",
+      transferAfterSec: agent.transferAfterSec ?? "",
     })
     setIsFormOpen(true)
   }
@@ -162,6 +241,38 @@ export default function OutreachAgentsPage() {
       return
     }
 
+    // call-control validation (mirrors the Outreach server rules)
+    const toSec = (v: unknown) => (v === "" || v === null || v === undefined ? null : Number(v))
+    const maxSec = endOn ? toSec(form.maxCallDurationSec) : null
+    const trfSec = transferOn ? toSec(form.transferAfterSec) : null
+    const trfNumber = transferOn ? (form.transferNumber || "").replace(/[\s()-]/g, "") : ""
+
+    if (transferOn && !trfNumber) {
+      toast.error("Enter the number to transfer calls to, or switch Transfer off")
+      return
+    }
+
+    if (maxSec !== null && (!Number.isInteger(maxSec) || maxSec < 10)) {
+      toast.error("Auto-cut time must be a whole number of seconds (min 10)")
+      return
+    }
+    if (trfSec !== null && (!Number.isInteger(trfSec) || trfSec < 5)) {
+      toast.error("Auto-transfer time must be a whole number of seconds (min 5)")
+      return
+    }
+    if (trfNumber && !/^\+?\d{8,15}$/.test(trfNumber)) {
+      toast.error("Transfer number must include country code, e.g. +919876543210")
+      return
+    }
+    if (trfSec !== null && !trfNumber) {
+      toast.error("Auto-transfer needs a transfer number")
+      return
+    }
+    if (trfSec !== null && maxSec !== null && trfSec >= maxSec) {
+      toast.error("Auto-transfer time must be smaller than auto-cut time")
+      return
+    }
+
     setSaving(true)
     const payload: CreateOutreachAgentPayload = {
       name: form.name.trim(),
@@ -169,7 +280,11 @@ export default function OutreachAgentsPage() {
       ttsVoiceId: form.ttsVoiceId || defaultVoiceId,
       llmModel: form.llmModel || DEFAULT_MODEL,
       greetingMessage: form.greetingMessage?.trim() || null,
-      systemPrompt: form.systemPrompt.trim(),
+      systemPrompt: buildPrompt(form.systemPrompt, endOn ? endWhen : "", transferOn ? transferWhen : ""),
+      // null clears the setting (feature off)
+      maxCallDurationSec: maxSec,
+      transferNumber: trfNumber || null,
+      transferAfterSec: trfSec,
     }
 
     const res = editingAgent
@@ -394,6 +509,21 @@ export default function OutreachAgentsPage() {
                           <Cpu className="h-3.5 w-3.5 shrink-0 text-slate-400" />
                           <span className="truncate font-mono text-[11px]">{agent.llmModel}</span>
                         </div>
+                        {agent.maxCallDurationSec ? (
+                          <div className="flex items-center gap-1.5 text-xs text-amber-700">
+                            <Timer className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">Auto-cut at {agent.maxCallDurationSec}s</span>
+                          </div>
+                        ) : null}
+                        {agent.transferNumber ? (
+                          <div className="flex items-center gap-1.5 text-xs text-emerald-700">
+                            <PhoneForwarded className="h-3.5 w-3.5 shrink-0" />
+                            <span className="truncate">
+                              Transfer {agent.transferNumber}
+                              {agent.transferAfterSec ? ` after ${agent.transferAfterSec}s` : " (on request)"}
+                            </span>
+                          </div>
+                        ) : null}
                       </div>
                     </td>
 
@@ -613,6 +743,111 @@ export default function OutreachAgentsPage() {
                   placeholder="You are Priya, a polite real estate advisor speaking natural conversational Hinglish. Ask about their preferred budget and locality in Jaipur, and keep every reply short (1-2 sentences)."
                   className="w-full rounded-lg border border-slate-300 bg-white px-3.5 py-2.5 text-sm text-slate-900 placeholder-slate-400 focus:border-[var(--color-primary)] focus:ring-2 focus:ring-[var(--color-primary-lighter)] focus:outline-none"
                 />
+                <p className="mt-1.5 text-[11px] text-slate-500">
+                  Describe the persona and script here. To end or transfer calls, use <strong>Call Actions</strong> below — no special codes needed.
+                </p>
+              </div>
+
+              {/* Call Actions */}
+              <div>
+                <h4 className="mb-2 text-xs font-semibold text-slate-800">Call Actions</h4>
+                <div className="space-y-3">
+                  {/* End call */}
+                  <div className={`rounded-xl border p-4 transition ${endOn ? "border-[var(--color-primary-light)] bg-white" : "border-slate-200 bg-slate-50/60"}`}>
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-amber-50 text-amber-600">
+                        <PhoneOff className="h-4 w-4" />
+                      </span>
+                      <div className="flex-1">
+                        <p className="text-sm font-semibold text-slate-900">End call</p>
+                        <p className="text-xs text-slate-500">Agent says goodbye, then hangs up.</p>
+                      </div>
+                      <Toggle on={endOn} onChange={setEndOn} label="Enable end call" />
+                    </div>
+                    {endOn && (
+                      <div className="mt-3.5 grid grid-cols-1 gap-3.5 border-t border-slate-100 pt-3.5 sm:grid-cols-3">
+                        <div className="sm:col-span-2">
+                          <label className="mb-1.5 block text-xs font-semibold text-slate-700">When should the agent end the call?</label>
+                          <textarea
+                            rows={2}
+                            value={endWhen}
+                            onChange={(e) => setEndWhen(e.target.value)}
+                            placeholder="e.g. the customer is not interested, asks to stop calling, or the booking is confirmed"
+                            className={inputCls}
+                          />
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block text-xs font-semibold text-slate-700">Hang up after (sec)</label>
+                          <input
+                            type="number"
+                            min={10}
+                            value={form.maxCallDurationSec ?? ""}
+                            onChange={(e) => setForm({ ...form, maxCallDurationSec: e.target.value })}
+                            placeholder="e.g. 300"
+                            className={inputCls}
+                          />
+                          <p className="mt-1 text-[11px] text-slate-500">Hard time limit. Optional.</p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+
+                  {/* Transfer call */}
+                  <div className={`rounded-xl border p-4 transition ${transferOn ? "border-[var(--color-primary-light)] bg-white" : "border-slate-200 bg-slate-50/60"}`}>
+                    <div className="flex items-center gap-3">
+                      <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-emerald-50 text-emerald-600">
+                        <PhoneForwarded className="h-4 w-4" />
+                      </span>
+                      <div className="flex-1">
+                        <p className="text-sm font-semibold text-slate-900">Transfer to a human</p>
+                        <p className="text-xs text-slate-500">Agent connects the caller to your team member.</p>
+                      </div>
+                      <Toggle on={transferOn} onChange={setTransferOn} label="Enable transfer" />
+                    </div>
+                    {transferOn && (
+                      <div className="mt-3.5 space-y-3.5 border-t border-slate-100 pt-3.5">
+                        <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-3">
+                          <div className="sm:col-span-2">
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-700">
+                              Transfer to number <span className="text-red-500">*</span>
+                            </label>
+                            <input
+                              type="tel"
+                              value={form.transferNumber ?? ""}
+                              onChange={(e) => setForm({ ...form, transferNumber: e.target.value })}
+                              placeholder="+919876543210 (with country code)"
+                              className={inputCls}
+                            />
+                          </div>
+                          <div>
+                            <label className="mb-1.5 block text-xs font-semibold text-slate-700">Auto-transfer after (sec)</label>
+                            <input
+                              type="number"
+                              min={5}
+                              value={form.transferAfterSec ?? ""}
+                              onChange={(e) => setForm({ ...form, transferAfterSec: e.target.value })}
+                              placeholder="optional"
+                              className={inputCls}
+                            />
+                          </div>
+                        </div>
+                        <div>
+                          <label className="mb-1.5 block text-xs font-semibold text-slate-700">When should the agent transfer?</label>
+                          <textarea
+                            rows={2}
+                            value={transferWhen}
+                            onChange={(e) => setTransferWhen(e.target.value)}
+                            placeholder="e.g. the customer asks for a human, wants to negotiate price, or wants to book a site visit"
+                            className={inputCls}
+                          />
+                          <p className="mt-1 text-[11px] text-slate-500">
+                            If left empty, the agent still transfers when the caller asks for a human. Auto-transfer forces a transfer after the time set, whatever the conversation.
+                          </p>
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </div>
               </div>
 
               {/* Dialog Footer */}

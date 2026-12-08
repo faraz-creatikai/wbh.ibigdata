@@ -22,6 +22,8 @@ import {
     User,
     Layers,
     Filter,
+  PhoneForwarded,
+  Timer,
 } from "lucide-react"
 
 import {
@@ -33,6 +35,7 @@ import {
     OutreachCallLog,
     OutreachCallStatus,
     OutreachVoiceAgent,
+  getEndKind,
 } from "@/store/outreachcalling/outreachcalling.interface"
 
 const STATUS_TABS: { id: "ALL" | OutreachCallStatus; label: string }[] = [
@@ -52,6 +55,23 @@ const formatTalkTime = (seconds: number) => {
     if (h > 0) return `${h}h ${m}m`
     if (m > 0) return `${m}m ${s}s`
     return `${s}s`
+}
+
+const EndBadge = ({ notes }: { notes?: string | null }) => {
+    const kind = getEndKind(notes)
+    if (kind === "transferred")
+        return (
+            <span className="mt-1 inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700 ring-1 ring-emerald-200">
+                <PhoneForwarded className="h-2.5 w-2.5" /> Transferred
+            </span>
+        )
+    if (kind === "cut")
+        return (
+            <span className="mt-1 inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 ring-1 ring-amber-200">
+                <Timer className="h-2.5 w-2.5" /> Auto-cut
+            </span>
+        )
+    return null
 }
 
 const formatCostInr = (cost: number | null | undefined) => {
@@ -485,7 +505,8 @@ export default function OutreachCallLogsPage() {
                                                 <p className="font-mono text-xs font-semibold text-slate-800">
                                                     {call.durationSec ? `${call.durationSec}s` : "—"}
                                                 </p>
-                                                <p className="mt-0.5 inline-flex items-center gap-0.5 font-mono text-[11px] text-slate-500">
+                                                <EndBadge notes={call.notes} />
+                                                <p className="mt-0.5 flex items-center gap-0.5 font-mono text-[11px] text-slate-500">
                                                     <IndianRupee className="h-2.5 w-2.5" />
                                                     {Number(call.estimatedCostInr || 0).toFixed(3)}
                                                 </p>
@@ -623,6 +644,13 @@ export default function OutreachCallLogsPage() {
                                 </span>
                             </div>
                         </div>
+
+                        {selectedCall.notes && (
+                            <div className="flex items-start gap-2 border-b border-slate-200 bg-white px-6 py-2.5 text-xs">
+                                <span className="shrink-0 font-semibold text-slate-500">How it ended:</span>
+                                <span className="font-medium text-slate-800">{selectedCall.notes}</span>
+                            </div>
+                        )}
 
                         {(selectedCall.summary || selectedCall.recordingUrl) && (
                             <div className="border-b border-slate-200 bg-slate-50/70 px-6 py-3.5 space-y-2.5">
