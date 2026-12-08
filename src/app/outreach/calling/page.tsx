@@ -579,6 +579,57 @@ export default function OutreachCallingPage() {
                 </div>
 
                 <div className="shrink-0 flex flex-wrap gap-2 items-center">
+                    {/* Compact active-agent chip */}
+                    {isAgentsLoading ? (
+                        <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
+                            <Loader2 size={12} className="animate-spin" /> Agent...
+                        </span>
+                    ) : !selectedAgent ? (
+                        <Link
+                            href="/outreach/calling/agents"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1.5 text-[11px] font-bold text-amber-700"
+                        >
+                            <AlertCircle size={13} /> No active agent
+                        </Link>
+                    ) : (
+                        <div className="flex items-center gap-2 rounded-xl border border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)]/50 py-1 pl-1.5 pr-2.5">
+                            <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white p-1">
+                                <img src="/taskbot.png" alt={selectedAgent.name} className="h-full w-full object-contain" />
+                                <span
+                                    className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${socketStatus === "CONNECTED"
+                                            ? "bg-red-500 animate-pulse"
+                                            : selectedAgent.isActive
+                                                ? "bg-emerald-500"
+                                                : "bg-slate-400"
+                                        }`}
+                                />
+                            </div>
+                            <div className="min-w-0 leading-tight">
+                                <p className="max-w-[150px] truncate text-xs font-extrabold text-slate-900">{selectedAgent.name}</p>
+                                <p className="text-[10px] font-semibold text-slate-500">
+                                    {socketStatus === "CONNECTED"
+                                        ? `On a call · ${formatTimer(elapsedSec)}`
+                                        : socketStatus === "CONNECTING"
+                                            ? "Connecting..."
+                                            : selectedAgent.isActive
+                                                ? "Active · Ready"
+                                                : "Disabled"}
+                                    {" · "}
+                                    {selectedAgent.language}
+                                </p>
+                            </div>
+                            {selectedAgent.maxCallDurationSec ? (
+                                <Timer size={13} className="text-amber-600" aria-label="Auto-cut" >
+                                    <title>{`Auto-cut at ${formatTimer(selectedAgent.maxCallDurationSec)}`}</title>
+                                </Timer>
+                            ) : null}
+                            {selectedAgent.transferNumber ? (
+                                <PhoneForwarded size={13} className="text-emerald-600" aria-label="Transfer">
+                                    <title>{`Transfer to ${selectedAgent.transferNumber}${selectedAgent.transferAfterSec ? ` after ${selectedAgent.transferAfterSec}s` : ""}`}</title>
+                                </PhoneForwarded>
+                            ) : null}
+                        </div>
+                    )}
                     <Link
                         href="/outreach/calling/agents"
                         className="inline-flex items-center gap-1.5 text-xs font-bold border border-slate-200 bg-white text-slate-700 px-3.5 py-2 rounded-lg hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)] hover:text-[var(--color-primary)] transition-colors"
@@ -592,90 +643,6 @@ export default function OutreachCallingPage() {
                         <History size={14} /> All Call Logs
                     </Link>
                 </div>
-            </div>
-
-            {/* ACTIVE AGENT STRIP (always visible) */}
-            <div className="shrink-0 border-b border-slate-200 bg-[var(--color-primary-lighter)]/30 px-4 py-2.5">
-                {isAgentsLoading ? (
-                    <div className="flex items-center gap-2 text-xs text-slate-400">
-                        <Loader2 size={13} className="animate-spin" /> Loading active agent...
-                    </div>
-                ) : !selectedAgent ? (
-                    <div className="flex flex-wrap items-center gap-2 text-xs text-amber-700">
-                        <AlertCircle size={14} /> No active voice agent.
-                        <Link href="/outreach/calling/agents" className="font-bold underline">
-                            Create or enable one
-                        </Link>
-                    </div>
-                ) : (
-                    <div className="flex flex-wrap items-center gap-x-3.5 gap-y-2">
-                        <div className="relative flex h-11 w-11 shrink-0 items-center justify-center rounded-xl border border-[var(--color-primary-light)] bg-white p-1.5">
-                            <img src="/taskbot.png" alt={selectedAgent.name} className="h-full w-full object-contain" />
-                            <span
-                                className={`absolute -right-1 -bottom-1 h-3 w-3 rounded-full border-2 border-white ${socketStatus === "CONNECTED"
-                                        ? "bg-red-500 animate-pulse"
-                                        : selectedAgent.isActive
-                                            ? "bg-emerald-500"
-                                            : "bg-slate-400"
-                                    }`}
-                            />
-                        </div>
-
-                        <div className="min-w-0 flex-1">
-                            <div className="flex flex-wrap items-center gap-2">
-                                <span className="text-[10px] font-bold uppercase tracking-wide text-slate-400">Active agent</span>
-                                <h4 className="truncate text-sm font-extrabold text-slate-900">{selectedAgent.name}</h4>
-                                <span
-                                    className={`inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold ring-1 ${socketStatus === "CONNECTED"
-                                            ? "bg-red-50 text-red-600 ring-red-200"
-                                            : socketStatus === "CONNECTING"
-                                                ? "bg-amber-50 text-amber-700 ring-amber-200"
-                                                : selectedAgent.isActive
-                                                    ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                                                    : "bg-slate-100 text-slate-600 ring-slate-200"
-                                        }`}
-                                >
-                                    {socketStatus === "CONNECTED"
-                                        ? `On a call · ${formatTimer(elapsedSec)}`
-                                        : socketStatus === "CONNECTING"
-                                            ? "Connecting"
-                                            : selectedAgent.isActive
-                                                ? "Active · Ready"
-                                                : "Disabled"}
-                                </span>
-                            </div>
-                            <p className="mt-0.5 truncate text-[11px] font-medium text-slate-500">
-                                {selectedAgent.language} · {getVoiceName(selectedAgent.ttsVoiceId)} · {selectedAgent.llmModel}
-                            </p>
-                        </div>
-
-                        <div className="hidden sm:flex flex-wrap items-center gap-1.5">
-                            <span
-                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${selectedAgent.maxCallDurationSec
-                                        ? "bg-amber-50 text-amber-700 ring-amber-200"
-                                        : "bg-white text-slate-400 ring-slate-200"
-                                    }`}
-                            >
-                                <Timer size={11} />
-                                {selectedAgent.maxCallDurationSec
-                                    ? `Auto-cut at ${formatTimer(selectedAgent.maxCallDurationSec)}`
-                                    : "No auto-cut"}
-                            </span>
-                            <span
-                                className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[10px] font-semibold ring-1 ${selectedAgent.transferNumber
-                                        ? "bg-emerald-50 text-emerald-700 ring-emerald-200"
-                                        : "bg-white text-slate-400 ring-slate-200"
-                                    }`}
-                            >
-                                <PhoneForwarded size={11} />
-                                {selectedAgent.transferNumber
-                                    ? `Transfer → ${selectedAgent.transferNumber}${selectedAgent.transferAfterSec ? ` after ${selectedAgent.transferAfterSec}s` : ""
-                                    }`
-                                    : "No transfer"}
-                            </span>
-                        </div>
-                    </div>
-                )}
             </div>
 
             {/* MAIN SPLIT WORKSPACE */}
