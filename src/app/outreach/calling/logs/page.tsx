@@ -233,7 +233,7 @@ export default function OutreachCallLogsPage() {
     }
 
     return (
-        <div className="min-h-screen w-full bg-slate-50/70 text-slate-900">
+        <div className="min-h-screen w-full bg-white rounded-2xl overflow-hidden text-slate-900">
             <Toaster position="top-right" toastOptions={{ duration: 3500 }} />
 
             {/* Top Header Bar */}

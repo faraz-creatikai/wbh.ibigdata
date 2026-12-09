@@ -105,6 +105,10 @@ const data = {
           url: "/outreach/calling",
         },
         {
+          title: "Sarvam Calling",
+          url: "/outreach/sarvam-calling",
+        },
+        {
           title: "SMS",
           url: "/outreach/sms",
         }
