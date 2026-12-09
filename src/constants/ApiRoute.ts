@@ -1,5 +1,5 @@
-export const BASE_URL = "https://apiedu.ibigdata.in/api";
-export const API_URL = "https://apiedu.ibigdata.in";
+export const BASE_URL = "https://apiwbh.ibigdata.in/api";
+export const API_URL = "https://apiwbh.ibigdata.in";
 
 //http://localhost:5000
 //https://apiwbh.ibigdata.in
