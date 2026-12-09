@@ -3,7 +3,7 @@
 import React, { useEffect, useRef, useState } from "react"
 import Link from "next/link"
 import toast, { Toaster } from "react-hot-toast"
-import { ArrowLeft, Check, ChevronDown, Loader2, Mic, Phone, PhoneOff, Search, Send, Square, User, MessageSquare, Settings2, PhoneForwarded } from "lucide-react"
+import { ArrowLeft, Check, ChevronDown, Loader2, Mic, Pause, Phone, PhoneOff, Play, Search, Send, Square, User, MessageSquare, Settings2, PhoneForwarded, X } from "lucide-react"
 import {
     getOutreachAgents, getOutreachVoices, createOutreachAgent, updateOutreachAgent,
     startOutreachCall, getOutreachCalls,
@@ -26,7 +26,6 @@ const MODEL = "sarvam-105b-conversations"
 // To move a voice: cut its line and paste it where you want it.
 const VOICE_ORDER = [
     "Simran|hi",
-    "Aarav|En",
     "Priya M1",
     "Anika M1",
     "Riya M1",
@@ -189,6 +188,105 @@ const Combo = ({ value, options, onChange, searchable = true, placeholder = "Sel
                 </div>
             )}
         </div>
+    )
+}
+
+// Free sample clip, if the voices API provides one (playing a URL costs no TTS credits)
+const sampleOf = (v: any): string =>
+    v?.previewUrl || v?.preview_url || v?.sampleUrl || v?.sample_url || v?.sample_audio_url || v?.sampleAudioUrl || v?.audio_url || v?.demo_url || ""
+
+// Voice picker dialog: search, preview, choose
+const VoicePicker = ({ value, voices, onChange }: { value: string; voices: OutreachVoice[]; onChange: (id: string) => void }) => {
+    const [open, setOpen] = useState(false)
+    const [q, setQ] = useState("")
+    const [pending, setPending] = useState(value)
+    const [playing, setPlaying] = useState("")
+    const player = useRef<HTMLAudioElement | null>(null)
+
+    const stopAudio = () => { player.current?.pause(); player.current = null; setPlaying("") }
+    const close = () => { stopAudio(); setOpen(false); setQ("") }
+    const show = () => { setPending(value); setOpen(true) }
+    useEffect(() => () => { player.current?.pause() }, [])
+    useEffect(() => {
+        if (!open) return
+        const k = (e: KeyboardEvent) => { if (e.key === "Escape") close() }
+        document.addEventListener("keydown", k)
+        return () => document.removeEventListener("keydown", k)
+    }, [open])
+
+    const play = (v: OutreachVoice) => {
+        if (playing === v.id) return stopAudio()
+        stopAudio()
+        const a = new Audio(sampleOf(v))
+        player.current = a
+        a.onended = () => setPlaying("")
+        a.onerror = () => { setPlaying(""); toast.error("Could not play sample") }
+        a.play().then(() => setPlaying(v.id)).catch(() => setPlaying(""))
+    }
+
+    const cur = voices.find((v) => v.id === value)
+    const term = q.trim().toLowerCase()
+    const shown = term ? voices.filter((v) => `${v.name} ${v.language} ${v.model}`.toLowerCase().includes(term)) : voices
+
+    return (
+        <>
+            <button type="button" onClick={show} className={`${input} flex items-center justify-between gap-2 text-left cursor-pointer`}>
+                <span className="flex min-w-0 items-baseline gap-2">
+                    <span className={`truncate ${cur ? "" : "text-slate-400"}`}>{cur?.name || "Select a voice"}</span>
+                    {cur && <span className="truncate text-xs text-slate-400">{cur.language} · {cur.model}</span>}
+                </span>
+                <span className="shrink-0 text-xs font-semibold text-[var(--color-primary)]">Change</span>
+            </button>
+
+            {open && (
+                <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4" onMouseDown={close}>
+                    <div role="dialog" aria-label="Choose a voice" onMouseDown={(e) => e.stopPropagation()}
+                        className="flex max-h-[80vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl">
+                        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                            <h3 className="text-base font-bold text-slate-900">Choose a voice</h3>
+                            <button type="button" aria-label="Close" onClick={close} className="rounded-lg p-1.5 text-slate-500 hover:bg-slate-100 cursor-pointer"><X size={18} /></button>
+                        </div>
+                        <div className="flex items-center gap-2 border-b border-slate-100 px-5 py-3">
+                            <Search size={15} className="shrink-0 text-slate-400" />
+                            <input autoFocus value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search by name, language or model"
+                                className="w-full bg-transparent text-sm focus:outline-none placeholder:text-slate-400" />
+                        </div>
+                        <ul className="flex-1 space-y-1.5 overflow-y-auto p-3">
+                            {!shown.length && <li className="py-10 text-center text-xs text-slate-400">No voice found</li>}
+                            {shown.map((v) => {
+                                const sel = v.id === pending
+                                const sample = sampleOf(v)
+                                return (
+                                    <li key={v.id} onClick={() => setPending(v.id)} onDoubleClick={() => { onChange(v.id); close() }}
+                                        className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${sel ? "border-[var(--color-primary)] bg-[var(--color-primary-lighter)]" : "border-slate-200 hover:border-slate-300"}`}>
+                                        {sample ? (
+                                            <button type="button" aria-label={playing === v.id ? "Pause sample" : "Play sample"} onClick={(e) => { e.stopPropagation(); play(v) }}
+                                                className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-white cursor-pointer">
+                                                {playing === v.id ? <Pause size={15} /> : <Play size={15} className="ml-0.5" />}
+                                            </button>
+                                        ) : (
+                                            <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-500">{v.name.charAt(0)}</span>
+                                        )}
+                                        <span className="min-w-0 flex-1">
+                                            <span className="block truncate text-sm font-semibold text-slate-900">{v.name}</span>
+                                            <span className="mt-0.5 flex gap-1.5">
+                                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase text-slate-600">{v.language}</span>
+                                                <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase text-slate-600">{v.model}</span>
+                                            </span>
+                                        </span>
+                                        {sel && <Check size={17} className="shrink-0 text-[var(--color-primary)]" />}
+                                    </li>
+                                )
+                            })}
+                        </ul>
+                        <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
+                            <button type="button" onClick={close} className="rounded-xl px-4 py-2.5 text-sm font-semibold text-slate-600 hover:bg-slate-100 cursor-pointer">Cancel</button>
+                            <button type="button" disabled={!pending} className={primary} onClick={() => { onChange(pending); close() }}>Use this voice</button>
+                        </div>
+                    </div>
+                </div>
+            )}
+        </>
     )
 }
 
@@ -463,8 +561,7 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
                                 ]} />
                             </Field>
                             <Field label="Voice">
-                                <Combo value={form.ttsVoiceId} onChange={(ttsVoiceId) => set({ ttsVoiceId })} placeholder="Select a voice"
-                                    options={voices.map((v) => ({ value: v.id, label: v.name, hint: `${v.language} · ${v.model}` }))} />
+                                <VoicePicker value={form.ttsVoiceId} voices={voices} onChange={(ttsVoiceId) => set({ ttsVoiceId })} />
                             </Field>
                         </div>
                         <p className="text-xs text-slate-500">Conversation model: Sarvam 105B Conversations</p>

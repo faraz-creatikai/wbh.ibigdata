@@ -30,6 +30,9 @@ import {
     AlertCircle,
     PhoneForwarded,
     Timer,
+    Users,
+    Check,
+    ChevronDown,
 } from "lucide-react"
 
 import { getCustomer } from "@/store/customer"
@@ -38,6 +41,7 @@ import {
     getOutreachVoices,
     startOutreachCall,
     getOutreachCalls,
+    updateOutreachAgent,
 } from "@/store/outreachcalling/outreachcalling"
 import {
     OutreachCallLog,
@@ -55,6 +59,25 @@ import {
 
 const PAGE_SIZE = 20
 const BOTTOM_GAP = 0
+
+// =====================================================================
+// BULK CALLING LIMIT  <-- change this number to allow more customers per bulk call
+// =====================================================================
+const BULK_CALL_LIMIT = 3
+
+// =====================================================================
+// VOICE LIST ORDER  <-- voices in the header's voice picker show in this order
+// =====================================================================
+// Write each as "Name" or "Name|language". Voices not listed follow in API order.
+const VOICE_ORDER = ["Simran|hi", "Priya M1", "Anika M1", "Riya M1", "Kavya M1"]
+const voiceRank = (v: OutreachVoice) => {
+    const i = VOICE_ORDER.findIndex((e) => {
+        const [name, lang] = e.split("|").map((x) => x.trim().toLowerCase())
+        return v.name.toLowerCase() === name && (!lang || v.language.toLowerCase() === lang)
+    })
+    return i === -1 ? VOICE_ORDER.length : i
+}
+const sortVoices = (list: OutreachVoice[]) => [...list].sort((a, b) => voiceRank(a) - voiceRank(b))
 
 const formatTalkTime = (seconds: number) => {
     if (!seconds || seconds <= 0) return "0s"
@@ -130,6 +153,20 @@ export default function OutreachCallingPage() {
     const [callMode, setCallMode] = useState<OutreachCallMode>("AI")
     const [isAgentsLoading, setIsAgentsLoading] = useState(true)
 
+    // Agent & voice switcher (header)
+    const [switcherOpen, setSwitcherOpen] = useState(false)
+    const [switcherTab, setSwitcherTab] = useState<"agent" | "voice">("agent")
+    const [pendingAgentId, setPendingAgentId] = useState("")
+    const [pendingVoiceId, setPendingVoiceId] = useState("")
+    const [voiceQuery, setVoiceQuery] = useState("")
+    const [applying, setApplying] = useState(false)
+
+    // Bulk calling
+    const [bulkMode, setBulkMode] = useState(false)
+    const [bulkIds, setBulkIds] = useState<string[]>([])
+    const [bulkConfirmOpen, setBulkConfirmOpen] = useState(false)
+    const [bulkStarting, setBulkStarting] = useState(false)
+
     // Selected customer's call logs
     const [customerCallLogs, setCustomerCallLogs] = useState<OutreachCallLog[]>([])
     const [isLogsLoading, setIsLogsLoading] = useState(false)
@@ -163,8 +200,13 @@ export default function OutreachCallingPage() {
     const getVoiceName = (voiceId?: string) => {
         if (!voiceId) return "Default Voice"
         const found = voices.find((v) => v.id === voiceId)
-        return found ? `${found.name} (${found.model})` : voiceId
+        return found ? found.name : voiceId
     }
+    const getVoiceMeta = (voiceId?: string) => {
+        const found = voices.find((v) => v.id === voiceId)
+        return found ? `${found.language} · ${found.model}` : ""
+    }
+    const callLive = socketStatus === "CONNECTED" || socketStatus === "CONNECTING"
 
     // Fit app shell to viewport
     useEffect(() => {
@@ -215,7 +257,7 @@ export default function OutreachCallingPage() {
                 }
             }
             if (voicesRes.success && voicesRes.data) {
-                setVoices(voicesRes.data)
+                setVoices(sortVoices(voicesRes.data))
             }
             setIsAgentsLoading(false)
         }
@@ -529,6 +571,108 @@ export default function OutreachCallingPage() {
         toast("Call ended")
     }
 
+    // --- AGENT & VOICE SWITCHER ---
+    const openSwitcher = (tab: "agent" | "voice") => {
+        setPendingAgentId(selectedAgentId)
+        setPendingVoiceId(selectedAgent?.ttsVoiceId || "")
+        setVoiceQuery("")
+        setSwitcherTab(tab)
+        setSwitcherOpen(true)
+    }
+
+    const pickPendingAgent = (a: OutreachVoiceAgent) => {
+        setPendingAgentId(a.id)
+        setPendingVoiceId(a.ttsVoiceId || "")
+    }
+
+    const applySwitch = async () => {
+        const agent = agents.find((a) => a.id === pendingAgentId)
+        if (!agent) return
+        setApplying(true)
+        if (pendingVoiceId && pendingVoiceId !== agent.ttsVoiceId) {
+            const res: any = await updateOutreachAgent(agent.id, { ttsVoiceId: pendingVoiceId })
+            if (!res?.success) {
+                setApplying(false)
+                toast.error(res?.message || "Could not change the voice")
+                return
+            }
+            setAgents((prev) => prev.map((a) => (a.id === agent.id ? { ...a, ttsVoiceId: pendingVoiceId } : a)))
+            toast.success(`${agent.name} now uses ${getVoiceName(pendingVoiceId)}`)
+        }
+        setSelectedAgentId(agent.id)
+        setApplying(false)
+        setSwitcherOpen(false)
+    }
+
+    // --- BULK CALLING ---
+    const customerKey = (c: any) => String(c._id || c.id)
+
+    const toggleBulkMode = () => {
+        if (bulkMode) {
+            setBulkMode(false)
+            setBulkIds([])
+            return
+        }
+        setSelectedId(null)
+        setIsListCollapsed(false)
+        setBulkMode(true)
+    }
+
+    const toggleBulkCustomer = (c: any) => {
+        const id = customerKey(c)
+        if (bulkIds.includes(id)) {
+            setBulkIds(bulkIds.filter((x) => x !== id))
+            return
+        }
+        if (!getFormattedPhone(c).fullPhone) {
+            toast.error("This customer has no contact number")
+            return
+        }
+        if (bulkIds.length >= BULK_CALL_LIMIT) {
+            toast.error(`You can bulk call up to ${BULK_CALL_LIMIT} customers at a time`)
+            return
+        }
+        setBulkIds([...bulkIds, id])
+    }
+
+    const bulkTargets = bulkIds
+        .map((id) => customers.find((c: any) => customerKey(c) === id))
+        .filter(Boolean) as any[]
+
+    const startBulkCalls = async () => {
+        if (!selectedAgentId) {
+            toast.error("Please select an active voice agent first")
+            return
+        }
+        setBulkStarting(true)
+        const batchId = `bulk-${Date.now()}`
+        const batchName = `Bulk call ${new Date().toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })}`
+        const results = await Promise.allSettled(
+            bulkTargets.map((c) =>
+                startOutreachCall({
+                    customerId: customerKey(c),
+                    recipientName: c.customerName,
+                    recipientPhone: getFormattedPhone(c).fullPhone,
+                    agentId: selectedAgentId,
+                    mode: "AI",
+                    batchId,
+                    batchName,
+                })
+            )
+        )
+        const ok = results.filter((r) => r.status === "fulfilled" && (r.value as any)?.success).length
+        const failed = results.length - ok
+        setBulkStarting(false)
+        setBulkConfirmOpen(false)
+        if (ok) toast.success(`${ok} ${ok === 1 ? "call" : "calls"} started${failed ? `, ${failed} failed` : ""}`)
+        else toast.error("No calls could be started")
+        if (ok) {
+            setBulkMode(false)
+            setBulkIds([])
+            if (selectedIdRef.current) loadCustomerLogs(String(selectedIdRef.current), true)
+        }
+    }
+
     // Stats & Filtered Logs for Selected Customer
     const callStats = useMemo(() => {
         const completed = customerCallLogs.filter((l) => l.status === "COMPLETED")
@@ -579,7 +723,7 @@ export default function OutreachCallingPage() {
                 </div>
 
                 <div className="shrink-0 flex flex-wrap gap-2 items-center">
-                    {/* Compact active-agent chip */}
+                    {/* Agent & voice switcher (the only place to change agent or voice) */}
                     {isAgentsLoading ? (
                         <span className="inline-flex items-center gap-1.5 text-[11px] text-slate-400">
                             <Loader2 size={12} className="animate-spin" /> Agent...
@@ -592,43 +736,41 @@ export default function OutreachCallingPage() {
                             <AlertCircle size={13} /> No active agent
                         </Link>
                     ) : (
-                        <div className="flex items-center gap-2 rounded-xl border border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)]/50 py-1 pl-1.5 pr-2.5">
+                        <button
+                            type="button"
+                            disabled={callLive}
+                            onClick={() => openSwitcher("agent")}
+                            title={callLive ? "Finish the current call before switching" : "Switch agent or voice"}
+                            className="group flex items-center gap-2 rounded-xl border border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)]/50 py-1 pl-1.5 pr-2 text-left transition hover:bg-[var(--color-primary-lighter)] disabled:cursor-not-allowed disabled:opacity-70 cursor-pointer"
+                        >
                             <div className="relative flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white p-1">
                                 <img src="/taskbot.png" alt={selectedAgent.name} className="h-full w-full object-contain" />
                                 <span
-                                    className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${socketStatus === "CONNECTED"
-                                            ? "bg-red-500 animate-pulse"
-                                            : selectedAgent.isActive
-                                                ? "bg-emerald-500"
-                                                : "bg-slate-400"
-                                        }`}
+                                    className={`absolute -right-0.5 -bottom-0.5 h-2.5 w-2.5 rounded-full border-2 border-white ${socketStatus === "CONNECTED" ? "bg-red-500 animate-pulse" : "bg-emerald-500"}`}
                                 />
                             </div>
                             <div className="min-w-0 leading-tight">
                                 <p className="max-w-[150px] truncate text-xs font-extrabold text-slate-900">{selectedAgent.name}</p>
-                                <p className="text-[10px] font-semibold text-slate-500">
-                                    {socketStatus === "CONNECTED"
-                                        ? `On a call · ${formatTimer(elapsedSec)}`
-                                        : socketStatus === "CONNECTING"
-                                            ? "Connecting..."
-                                            : selectedAgent.isActive
-                                                ? "Active · Ready"
-                                                : "Disabled"}
-                                    {" · "}
-                                    {selectedAgent.language}
+                                <p className="flex max-w-[190px] items-center gap-1 truncate text-[10px] font-semibold text-slate-500">
+                                    {socketStatus === "CONNECTED" ? (
+                                        `On a call · ${formatTimer(elapsedSec)}`
+                                    ) : (
+                                        <>
+                                            <Volume2 size={10} className="shrink-0" />
+                                            <span className="truncate">{getVoiceName(selectedAgent.ttsVoiceId)}</span>
+                                            <span>· {selectedAgent.language}</span>
+                                        </>
+                                    )}
                                 </p>
                             </div>
                             {selectedAgent.maxCallDurationSec ? (
-                                <Timer size={13} className="text-amber-600" aria-label="Auto-cut" >
-                                    <title>{`Auto-cut at ${formatTimer(selectedAgent.maxCallDurationSec)}`}</title>
-                                </Timer>
+                                <Timer size={13} className="text-amber-600" aria-label="Auto-cut" />
                             ) : null}
                             {selectedAgent.transferNumber ? (
-                                <PhoneForwarded size={13} className="text-emerald-600" aria-label="Transfer">
-                                    <title>{`Transfer to ${selectedAgent.transferNumber}${selectedAgent.transferAfterSec ? ` after ${selectedAgent.transferAfterSec}s` : ""}`}</title>
-                                </PhoneForwarded>
+                                <PhoneForwarded size={13} className="text-emerald-600" aria-label="Transfer" />
                             ) : null}
-                        </div>
+                            <ChevronDown size={14} className="text-slate-400 transition group-hover:text-slate-700" />
+                        </button>
                     )}
                     <Link
                         href="/outreach/calling/agents"
@@ -681,6 +823,25 @@ export default function OutreachCallingPage() {
                                 </button>
                             ))}
                         </div>
+                        <div className="mt-3 flex items-center justify-between gap-2">
+                            <button
+                                type="button"
+                                disabled={callLive}
+                                onClick={toggleBulkMode}
+                                className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-[11px] font-bold transition cursor-pointer disabled:opacity-50 ${bulkMode
+                                    ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                                    : "border-slate-200 bg-white text-slate-600 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)]"
+                                    }`}
+                            >
+                                <Users size={13} />
+                                {bulkMode ? "Cancel bulk call" : "Bulk call"}
+                            </button>
+                            {bulkMode && (
+                                <span className="text-[11px] font-semibold text-slate-500">
+                                    Pick up to {BULK_CALL_LIMIT} customers
+                                </span>
+                            )}
+                        </div>
                     </div>
 
                     {/* Scrollable Customer List */}
@@ -712,18 +873,29 @@ export default function OutreachCallingPage() {
                             <div className="p-2.5 space-y-1.5">
                                 {visibleCustomers.map((c: any) => {
                                     const cId = c._id || c.id
-                                    const isSelected = selectedId === cId
+                                    const isChecked = bulkIds.includes(String(cId))
+                                    const isSelected = bulkMode ? isChecked : selectedId === cId
                                     const { countryInfo, displayPhone } = getFormattedPhone(c)
 
                                     return (
                                         <div
                                             key={cId}
-                                            onClick={() => handleSelectCustomer(cId)}
+                                            onClick={() => (bulkMode ? toggleBulkCustomer(c) : handleSelectCustomer(cId))}
                                             className={`flex items-start gap-3 p-3 rounded-xl cursor-pointer transition-all border ${isSelected
                                                 ? "bg-[var(--color-primary-lighter)] border-[var(--color-primary-light)] shadow-2xs"
                                                 : "bg-white border-transparent hover:border-slate-200"
                                                 }`}
                                         >
+                                            {bulkMode && (
+                                                <span
+                                                    className={`mt-2.5 flex h-5 w-5 shrink-0 items-center justify-center rounded-md border-2 transition ${isChecked
+                                                        ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white"
+                                                        : "border-slate-300 bg-white"
+                                                        }`}
+                                                >
+                                                    {isChecked && <Check size={13} strokeWidth={3} />}
+                                                </span>
+                                            )}
                                             <Avatar name={c.customerName} />
                                             <div className="flex-1 min-w-0">
                                                 <p
@@ -763,6 +935,30 @@ export default function OutreachCallingPage() {
                             </div>
                         )}
                     </div>
+
+                    {bulkMode && (
+                        <div className="shrink-0 border-t border-slate-200 bg-white p-3">
+                            <div className="mb-2 flex items-center justify-between text-xs">
+                                <span className="font-bold text-slate-700">
+                                    {bulkIds.length} of {BULK_CALL_LIMIT} selected
+                                </span>
+                                {bulkIds.length > 0 && (
+                                    <button type="button" onClick={() => setBulkIds([])} className="font-semibold text-slate-400 hover:text-slate-700 cursor-pointer">
+                                        Clear
+                                    </button>
+                                )}
+                            </div>
+                            <button
+                                type="button"
+                                disabled={bulkIds.length === 0 || !selectedAgentId}
+                                onClick={() => setBulkConfirmOpen(true)}
+                                className="flex w-full items-center justify-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2.5 text-xs font-bold text-white transition hover:bg-[var(--color-primary-dark)] disabled:opacity-40 cursor-pointer disabled:cursor-default"
+                            >
+                                <PhoneCall size={14} />
+                                {bulkIds.length ? `Call ${bulkIds.length} with AI` : "Select customers to call"}
+                            </button>
+                        </div>
+                    )}
                 </div>
 
                 {/* ================= RIGHT PANEL: CALL STAGE & HISTORY ================= */}
@@ -871,73 +1067,54 @@ export default function OutreachCallingPage() {
                                 ref={rightScrollRef}
                                 className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar p-4 sm:p-6 space-y-6"
                             >
-                                {/* AGENT & MODE CONFIGURATION BAR */}
-                                <div className="rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs">
-                                    <div className="grid grid-cols-1 md:grid-cols-12 gap-3.5 items-end">
-                                        <div className="md:col-span-5">
-                                            <label className="mb-1 block text-xs font-bold text-slate-600">
-                                                Active Voice Agent
-                                            </label>
-                                            {isAgentsLoading ? (
-                                                <div className="text-xs text-slate-400 py-2">Loading agents...</div>
-                                            ) : agents.length === 0 ? (
-                                                <div className="text-xs text-amber-700 bg-amber-50 border border-amber-200 rounded-lg px-3 py-2">
-                                                    No active agents.{" "}
-                                                    <Link href="/outreach/calling/agents" className="font-bold underline">
-                                                        Create one
-                                                    </Link>
-                                                </div>
-                                            ) : (
-                                                <select
-                                                    value={selectedAgentId}
-                                                    onChange={(e) => setSelectedAgentId(e.target.value)}
-                                                    className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3 py-2 text-xs font-semibold text-slate-800 focus:border-[var(--color-primary)] focus:bg-white focus:outline-none"
+                                {/* CALL SETUP: agent & voice are changed from the header only */}
+                                <div className="flex flex-col gap-3 rounded-2xl border border-slate-200 bg-white p-4 shadow-2xs sm:flex-row sm:items-center sm:justify-between">
+                                    <div className="flex min-w-0 items-center gap-3">
+                                        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)] p-1.5">
+                                            <img src="/taskbot.png" alt="" className="h-full w-full object-contain" />
+                                        </div>
+                                        {isAgentsLoading ? (
+                                            <p className="text-xs text-slate-400">Loading agent...</p>
+                                        ) : selectedAgent ? (
+                                            <div className="min-w-0">
+                                                <p className="truncate text-sm font-extrabold text-slate-900">
+                                                    {selectedAgent.name}
+                                                </p>
+                                                <p className="truncate text-xs text-slate-500">
+                                                    <Volume2 size={11} className="mr-1 inline -mt-0.5 text-[var(--color-primary)]" />
+                                                    {getVoiceName(selectedAgent.ttsVoiceId)} · {selectedAgent.language}
+                                                    <span className="text-slate-400"> · change from the header</span>
+                                                </p>
+                                            </div>
+                                        ) : (
+                                            <p className="text-xs text-amber-700">
+                                                No active agents.{" "}
+                                                <Link href="/outreach/calling/agents" className="font-bold underline">Create one</Link>
+                                            </p>
+                                        )}
+                                    </div>
+
+                                    <div className="sm:w-64 shrink-0">
+                                        <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">Call mode</p>
+                                        <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
+                                            {(
+                                                [
+                                                    { id: "AI", label: "Phone call" },
+                                                    { id: "WEB_TEST", label: "Browser test" },
+                                                ] as const
+                                            ).map((m) => (
+                                                <button
+                                                    key={m.id}
+                                                    type="button"
+                                                    onClick={() => setCallMode(m.id)}
+                                                    className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${callMode === m.id
+                                                        ? "bg-[var(--color-primary)] text-white"
+                                                        : "text-slate-600 hover:text-slate-900"
+                                                        }`}
                                                 >
-                                                    {agents.map((a) => (
-                                                        <option key={a.id} value={a.id}>
-                                                            {a.name} ({a.language}){a.transferNumber ? " · transfer" : ""}{a.maxCallDurationSec ? " · auto-cut" : ""}
-                                                        </option>
-                                                    ))}
-                                                </select>
-                                            )}
-                                        </div>
-
-                                        <div className="md:col-span-4">
-                                            <label className="mb-1 block text-xs font-bold text-slate-600">
-                                                Voice & Greeting Preview
-                                            </label>
-                                            <div className="flex items-center gap-2 rounded-xl border border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)]/50 px-3 py-2 text-xs text-slate-700">
-                                                <Volume2 size={14} className="text-[var(--color-primary)] shrink-0" />
-                                                <span className="truncate font-medium">
-                                                    {selectedAgent ? getVoiceName(selectedAgent.ttsVoiceId) : "—"}
-                                                </span>
-                                            </div>
-                                        </div>
-
-                                        <div className="md:col-span-3">
-                                            <label className="mb-1 block text-xs font-bold text-slate-600">
-                                                Call Mode
-                                            </label>
-                                            <div className="grid grid-cols-2 gap-1.5 rounded-xl border border-slate-200 bg-slate-50 p-1">
-                                                {(
-                                                    [
-                                                        { id: "AI", label: "AI Call" },
-                                                        { id: "WEB_TEST", label: "Web Test" },
-                                                    ] as const
-                                                ).map((m) => (
-                                                    <button
-                                                        key={m.id}
-                                                        type="button"
-                                                        onClick={() => setCallMode(m.id)}
-                                                        className={`rounded-lg py-1.5 text-[11px] font-bold transition cursor-pointer ${callMode === m.id
-                                                            ? "bg-[var(--color-primary)] text-white"
-                                                            : "text-slate-600 hover:text-slate-900"
-                                                            }`}
-                                                    >
-                                                        {m.label}
-                                                    </button>
-                                                ))}
-                                            </div>
+                                                    {m.label}
+                                                </button>
+                                            ))}
                                         </div>
                                     </div>
                                 </div>
@@ -1207,6 +1384,214 @@ export default function OutreachCallingPage() {
                     )}
                 </div>
             </div>
+
+            {/* AGENT & VOICE SWITCHER DIALOG */}
+            {switcherOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+                    onMouseDown={() => !applying && setSwitcherOpen(false)}
+                >
+                    <div
+                        role="dialog"
+                        aria-label="Switch agent or voice"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="flex max-h-[85vh] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl"
+                    >
+                        <div className="flex items-center justify-between border-b border-slate-100 px-5 py-4">
+                            <div>
+                                <h3 className="text-base font-extrabold text-slate-900">Agent & voice</h3>
+                                <p className="text-xs text-slate-500">Used for every call you start from this page</p>
+                            </div>
+                            <button type="button" aria-label="Close" onClick={() => setSwitcherOpen(false)} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer">
+                                <X size={18} />
+                            </button>
+                        </div>
+
+                        <div className="px-5 pt-3">
+                            <div className="grid grid-cols-2 gap-1 rounded-xl bg-slate-100 p-1">
+                                {(["agent", "voice"] as const).map((t) => (
+                                    <button
+                                        key={t}
+                                        type="button"
+                                        onClick={() => setSwitcherTab(t)}
+                                        className={`rounded-lg py-2 text-xs font-bold transition cursor-pointer ${switcherTab === t ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}
+                                    >
+                                        {t === "agent" ? `Agent (${agents.length})` : "Voice"}
+                                    </button>
+                                ))}
+                            </div>
+                        </div>
+
+                        {switcherTab === "agent" ? (
+                            <ul className="flex-1 space-y-2 overflow-y-auto p-5">
+                                {agents.map((a) => {
+                                    const sel = a.id === pendingAgentId
+                                    return (
+                                        <li
+                                            key={a.id}
+                                            onClick={() => pickPendingAgent(a)}
+                                            className={`flex cursor-pointer items-center gap-3 rounded-xl border p-3 transition ${sel ? "border-[var(--color-primary)] bg-[var(--color-primary-lighter)]/60" : "border-slate-200 hover:border-slate-300"}`}
+                                        >
+                                            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-white p-1.5 border border-slate-100">
+                                                <img src="/taskbot.png" alt="" className="h-full w-full object-contain" />
+                                            </div>
+                                            <div className="min-w-0 flex-1">
+                                                <p className="truncate text-sm font-bold text-slate-900">{a.name}</p>
+                                                <p className="truncate text-xs text-slate-500">
+                                                    {getVoiceName(a.ttsVoiceId)} · {a.language}
+                                                </p>
+                                                <div className="mt-1 flex flex-wrap gap-1">
+                                                    {a.transferNumber && (
+                                                        <span className="inline-flex items-center gap-1 rounded bg-emerald-50 px-1.5 py-0.5 text-[10px] font-semibold text-emerald-700">
+                                                            <PhoneForwarded size={10} /> Transfer
+                                                        </span>
+                                                    )}
+                                                    {a.maxCallDurationSec ? (
+                                                        <span className="inline-flex items-center gap-1 rounded bg-amber-50 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700">
+                                                            <Timer size={10} /> Auto-cut {formatTimer(a.maxCallDurationSec)}
+                                                        </span>
+                                                    ) : null}
+                                                </div>
+                                            </div>
+                                            {sel && <Check size={18} className="shrink-0 text-[var(--color-primary)]" />}
+                                        </li>
+                                    )
+                                })}
+                                <li className="pt-1 text-center">
+                                    <Link href="/outreach/calling/agents" className="text-xs font-bold text-[var(--color-primary)] hover:underline">
+                                        Manage agents
+                                    </Link>
+                                </li>
+                            </ul>
+                        ) : (
+                            <>
+                                <div className="mx-5 mt-3 flex items-center gap-2 rounded-xl border border-slate-200 px-3 py-2">
+                                    <Search size={14} className="shrink-0 text-slate-400" />
+                                    <input
+                                        autoFocus
+                                        value={voiceQuery}
+                                        onChange={(e) => setVoiceQuery(e.target.value)}
+                                        placeholder="Search voices"
+                                        className="w-full bg-transparent text-sm placeholder:text-slate-400 focus:outline-none"
+                                    />
+                                </div>
+                                <ul className="flex-1 space-y-1.5 overflow-y-auto p-5 pt-3">
+                                    {voices
+                                        .filter((v) => `${v.name} ${v.language} ${v.model}`.toLowerCase().includes(voiceQuery.trim().toLowerCase()))
+                                        .map((v) => {
+                                            const sel = v.id === pendingVoiceId
+                                            return (
+                                                <li
+                                                    key={v.id}
+                                                    onClick={() => setPendingVoiceId(v.id)}
+                                                    className={`flex cursor-pointer items-center gap-3 rounded-xl border px-3 py-2.5 transition ${sel ? "border-[var(--color-primary)] bg-[var(--color-primary-lighter)]/60" : "border-slate-200 hover:border-slate-300"}`}
+                                                >
+                                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-full bg-slate-100 text-sm font-bold text-slate-500">
+                                                        {v.name.charAt(0)}
+                                                    </span>
+                                                    <span className="min-w-0 flex-1">
+                                                        <span className="block truncate text-sm font-semibold text-slate-900">{v.name}</span>
+                                                        <span className="mt-0.5 flex gap-1.5">
+                                                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase text-slate-600">{v.language}</span>
+                                                            <span className="rounded-md bg-slate-100 px-1.5 py-0.5 text-[11px] font-medium uppercase text-slate-600">{v.model}</span>
+                                                        </span>
+                                                    </span>
+                                                    {sel && <Check size={17} className="shrink-0 text-[var(--color-primary)]" />}
+                                                </li>
+                                            )
+                                        })}
+                                    <li className="pt-1 text-center text-[11px] text-slate-400">
+                                        Changing the voice updates the selected agent for all its calls.
+                                    </li>
+                                </ul>
+                            </>
+                        )}
+
+                        <div className="flex items-center justify-between gap-3 border-t border-slate-100 px-5 py-3">
+                            <p className="min-w-0 truncate text-xs text-slate-500">
+                                {agents.find((a) => a.id === pendingAgentId)?.name || "-"} · {getVoiceName(pendingVoiceId)}
+                            </p>
+                            <div className="flex shrink-0 gap-2">
+                                <button type="button" onClick={() => setSwitcherOpen(false)} disabled={applying} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer">
+                                    Cancel
+                                </button>
+                                <button
+                                    type="button"
+                                    onClick={applySwitch}
+                                    disabled={applying || !pendingAgentId}
+                                    className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--color-primary-dark)] disabled:opacity-40 cursor-pointer"
+                                >
+                                    {applying && <Loader2 size={13} className="animate-spin" />}
+                                    Apply
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* BULK CALL CONFIRM DIALOG */}
+            {bulkConfirmOpen && (
+                <div
+                    className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]"
+                    onMouseDown={() => !bulkStarting && setBulkConfirmOpen(false)}
+                >
+                    <div
+                        role="dialog"
+                        aria-label="Confirm bulk call"
+                        onMouseDown={(e) => e.stopPropagation()}
+                        className="w-full max-w-md overflow-hidden rounded-2xl bg-white shadow-2xl"
+                    >
+                        <div className="border-b border-slate-100 px-5 py-4">
+                            <h3 className="text-base font-extrabold text-slate-900">
+                                Start {bulkTargets.length} {bulkTargets.length === 1 ? "call" : "calls"}?
+                            </h3>
+                            <p className="mt-0.5 text-xs text-slate-500">
+                                All calls start at the same time as phone calls.
+                            </p>
+                        </div>
+
+                        <div className="space-y-3 p-5">
+                            <div className="flex items-center gap-2.5 rounded-xl border border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)]/50 px-3 py-2.5">
+                                <img src="/taskbot.png" alt="" className="h-7 w-7 object-contain" />
+                                <div className="min-w-0 text-xs">
+                                    <p className="truncate font-bold text-slate-900">{selectedAgent?.name}</p>
+                                    <p className="truncate text-slate-500">
+                                        {getVoiceName(selectedAgent?.ttsVoiceId)} {getVoiceMeta(selectedAgent?.ttsVoiceId) && `· ${getVoiceMeta(selectedAgent?.ttsVoiceId)}`}
+                                    </p>
+                                </div>
+                            </div>
+
+                            <ul className="max-h-56 space-y-1.5 overflow-y-auto">
+                                {bulkTargets.map((c) => (
+                                    <li key={customerKey(c)} className="flex items-center gap-3 rounded-xl border border-slate-200 px-3 py-2">
+                                        <Avatar name={c.customerName} className="w-8 h-8 text-xs" />
+                                        <div className="min-w-0">
+                                            <p className="truncate text-sm font-bold text-slate-900">{c.customerName || "-"}</p>
+                                            <p className="text-xs text-slate-500">{getFormattedPhone(c).displayPhone}</p>
+                                        </div>
+                                    </li>
+                                ))}
+                            </ul>
+                        </div>
+
+                        <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">
+                            <button type="button" disabled={bulkStarting} onClick={() => setBulkConfirmOpen(false)} className="rounded-xl px-4 py-2 text-xs font-bold text-slate-600 hover:bg-slate-100 cursor-pointer">
+                                Cancel
+                            </button>
+                            <button
+                                type="button"
+                                disabled={bulkStarting || bulkTargets.length === 0}
+                                onClick={startBulkCalls}
+                                className="inline-flex items-center gap-2 rounded-xl bg-[var(--color-primary)] px-4 py-2 text-xs font-bold text-white hover:bg-[var(--color-primary-dark)] disabled:opacity-40 cursor-pointer"
+                            >
+                                {bulkStarting ? <Loader2 size={13} className="animate-spin" /> : <PhoneCall size={13} />}
+                                {bulkStarting ? "Dialing..." : `Start ${bulkTargets.length} ${bulkTargets.length === 1 ? "call" : "calls"}`}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
 
             {/* TRANSCRIPT MODAL */}
             {viewingCall && (
