@@ -526,6 +526,20 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
     const status = live ? "On call" : starting ? "Connecting" : phoneCall ? phoneCall.status.replace("_", " ").toLowerCase() : "Ready to test"
     const seg = (on: boolean) => `flex-1 rounded-lg py-2 text-xs font-semibold transition cursor-pointer ${on ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`
 
+
+    const changeLanguage = (language: string) => {
+    const wantEn = language === "en"
+    const isEn = (v: OutreachVoice) => v.language.toLowerCase().startsWith("en")
+    const cur = voices.find((v) => v.id === form.ttsVoiceId)
+    let ttsVoiceId = form.ttsVoiceId
+    if (!cur || isEn(cur) !== wantEn) {
+        const sibling = cur && voices.find((v) => v.name === cur.name && isEn(v) === wantEn)
+        const any = voices.find((v) => isEn(v) === wantEn)
+        ttsVoiceId = (sibling || any)?.id || ttsVoiceId
+    }
+    set({ language, ttsVoiceId })
+}
+
     return (
         <div className="min-h-screen bg-white text-slate-900 rounded-2xl overflow-hidden">
             <Toaster position="top-right" />
@@ -555,7 +569,7 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
                         </Field>
                         <div className="grid gap-4 sm:grid-cols-2">
                             <Field label="Language">
-                                <Combo searchable={false} value={form.language} onChange={(language) => set({ language })} options={[
+                                <Combo searchable={false} value={form.language} onChange={changeLanguage} options={[
                                     { value: "hinglish", label: "Hinglish", hint: "natural conversational" },
                                     { value: "en", label: "English" },
                                 ]} />
@@ -569,7 +583,7 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
 
                     <Section icon={MessageSquare} title="Conversation" sub="The first line and the rules the agent follows.">
                         <Field label="Opening greeting" hint="Spoken as soon as the call connects.">
-                            <input className={input} value={form.greetingMessage} onChange={(e) => set({ greetingMessage: e.target.value })} placeholder="Namaste! Main Priya bol rahi hoon..." />
+                           <input className={input} value={form.greetingMessage} onChange={(e) => set({ greetingMessage: e.target.value })} placeholder={form.language === "en" ? "Hello! This is Priya calling about your property enquiry..." : "Namaste! Main Priya bol rahi hoon..."} />
                         </Field>
                         <Field label="System prompt" hint={`${form.systemPrompt.length} characters. Ask for 1–2 sentence replies for natural pacing.`}>
                             <textarea rows={12} className={`${input} resize-y leading-relaxed`} value={form.systemPrompt} onChange={(e) => set({ systemPrompt: e.target.value })} placeholder="You are Priya, a polite real estate advisor. Ask about budget and preferred locality..." />

@@ -33,6 +33,8 @@ import {
     Users,
     Check,
     ChevronDown,
+    Webhook,
+    PhoneIncoming,
 } from "lucide-react"
 
 import { getCustomer } from "@/store/customer"
@@ -161,6 +163,10 @@ export default function OutreachCallingPage() {
     const [voiceQuery, setVoiceQuery] = useState("")
     const [applying, setApplying] = useState(false)
 
+    // Header settings menu
+    const [menuOpen, setMenuOpen] = useState(false)
+    const menuRef = useRef<HTMLDivElement>(null)
+
     // Bulk calling
     const [bulkMode, setBulkMode] = useState(false)
     const [bulkIds, setBulkIds] = useState<string[]>([])
@@ -207,6 +213,16 @@ export default function OutreachCallingPage() {
         return found ? `${found.language} · ${found.model}` : ""
     }
     const callLive = socketStatus === "CONNECTED" || socketStatus === "CONNECTING"
+
+    // Close the settings menu on outside click / Esc
+    useEffect(() => {
+        if (!menuOpen) return
+        const out = (e: MouseEvent) => { if (!menuRef.current?.contains(e.target as Node)) setMenuOpen(false) }
+        const esc = (e: KeyboardEvent) => { if (e.key === "Escape") setMenuOpen(false) }
+        document.addEventListener("mousedown", out)
+        document.addEventListener("keydown", esc)
+        return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc) }
+    }, [menuOpen])
 
     // Fit app shell to viewport
     useEffect(() => {
@@ -772,18 +788,50 @@ export default function OutreachCallingPage() {
                             <ChevronDown size={14} className="text-slate-400 transition group-hover:text-slate-700" />
                         </button>
                     )}
-                    <Link
-                        href="/outreach/calling/agents"
-                        className="inline-flex items-center gap-1.5 text-xs font-bold border border-slate-200 bg-white text-slate-700 px-3.5 py-2 rounded-lg hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)] hover:text-[var(--color-primary)] transition-colors"
-                    >
-                        <Settings2 size={14} /> Manage Agents
-                    </Link>
-                    <Link
-                        href="/outreach/calling/logs"
-                        className="inline-flex items-center gap-1.5 text-xs font-bold bg-[var(--color-primary)] text-white px-3.5 py-2 rounded-lg hover:bg-[var(--color-primary-dark)] transition-colors"
-                    >
-                        <History size={14} /> All Call Logs
-                    </Link>
+                    {/* Settings menu: agents, logs, webhook */}
+                    <div ref={menuRef} className="relative">
+                        <button
+                            type="button"
+                            aria-haspopup="menu"
+                            aria-expanded={menuOpen}
+                            onClick={() => setMenuOpen((v) => !v)}
+                            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition-colors cursor-pointer ${menuOpen
+                                ? "border-[var(--color-primary)] bg-[var(--color-primary-lighter)] text-[var(--color-primary)]"
+                                : "border-slate-200 bg-white text-slate-700 hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)] hover:text-[var(--color-primary)]"
+                                }`}
+                        >
+                            <Settings2 size={15} />
+                            <span className="hidden sm:inline">Settings</span>
+                            <ChevronDown size={13} className={`transition-transform ${menuOpen ? "rotate-180" : ""}`} />
+                        </button>
+
+                        {menuOpen && (
+                            <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
+                                {[
+                                    { href: "/outreach/calling/agents", icon: Bot, tone: "bg-sky-50 text-sky-600", title: "Manage agents", sub: "Create and edit AI voice agents" },
+                                    { href: "/outreach/calling/logs", icon: History, tone: "bg-violet-50 text-violet-600", title: "All call logs", sub: "Transcripts, recordings and status" },
+                                    { href: "/outreach/calling/webhook", icon: Webhook, tone: "bg-emerald-50 text-emerald-600", title: "Call follow-ups", sub: "Auto WhatsApp / email after each call" },
+                                    { href: "/outreach/calling/incoming", icon: PhoneIncoming, tone: "bg-amber-50 text-amber-600", title: "Incoming calls", sub: "Forward callbacks to your own number" },
+                                ].map((item) => (
+                                    <Link
+                                        key={item.href}
+                                        href={item.href}
+                                        role="menuitem"
+                                        onClick={() => setMenuOpen(false)}
+                                        className="flex items-center gap-3 rounded-xl px-3 py-2.5 transition-colors hover:bg-slate-50"
+                                    >
+                                        <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${item.tone}`}>
+                                            <item.icon size={17} />
+                                        </span>
+                                        <span className="min-w-0">
+                                            <span className="block text-xs font-bold text-slate-900">{item.title}</span>
+                                            <span className="block truncate text-[11px] text-slate-500">{item.sub}</span>
+                                        </span>
+                                    </Link>
+                                ))}
+                            </div>
+                        )}
+                    </div>
                 </div>
             </div>
 

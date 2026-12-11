@@ -201,7 +201,7 @@ export const API_ROUTES = {
       GET_BY_QUERY: (query: string) => `${BASE_URL}/social-content/instagram/${query}`,
       SCRAPP_NEW_POSTS: `${BASE_URL}/social-content/instagram/scrap-new`
     },
-     LINKEDIN: {
+    LINKEDIN: {
       GET_ALL_CONTENT: `${BASE_URL}/social-content/linkedin`,
       GET_BY_QUERY: (query: string) => `${BASE_URL}/social-content/linkedin/${encodeURIComponent(query)}`,
       SCRAPE_NEW_CONTENT: `${BASE_URL}/social-content/linkedin/scrap-new`
@@ -593,7 +593,7 @@ export const API_ROUTES = {
       `${BASE_URL}/outreach-campaign/${id}/schedules/${scheduleId}`,
   },
 
- OUTREACHCALLING: {
+  OUTREACHCALLING: {
     VOICES: `${BASE_URL}/outreach-calling/voices`,
 
     AGENTS: {
@@ -608,6 +608,19 @@ export const API_ROUTES = {
       LIST: (params?: string) =>
         `${BASE_URL}/outreach-calling/calls${params ? `?${params}` : ""}`,
       BY_ID: (id: string) => `${BASE_URL}/outreach-calling/calls/${id}`,
+    },
+
+    WEBHOOK: {
+      SETTINGS: `${BASE_URL}/outreach-calling/webhook-settings`,
+      LOGS: (params?: string) =>
+        `${BASE_URL}/outreach-calling/webhook-logs${params ? `?${params}` : ""}`,
+    },
+
+    INCOMING_FORWARD: {
+      BASE: `${BASE_URL}/outreach-calling/incoming-forward`,
+      BY_ID: (id: string) => `${BASE_URL}/outreach-calling/incoming-forward/${id}`,
+      LOGS: (params?: string) =>
+        `${BASE_URL}/outreach-calling/incoming-forward/logs${params ? `?${params}` : ""}`,
     },
   },
 

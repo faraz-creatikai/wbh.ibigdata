@@ -22,8 +22,8 @@ import {
     User,
     Layers,
     Filter,
-  PhoneForwarded,
-  Timer,
+    PhoneForwarded,
+    Timer,
 } from "lucide-react"
 
 import {
@@ -35,7 +35,7 @@ import {
     OutreachCallLog,
     OutreachCallStatus,
     OutreachVoiceAgent,
-  getEndKind,
+    getEndKind,
 } from "@/store/outreachcalling/outreachcalling.interface"
 
 const STATUS_TABS: { id: "ALL" | OutreachCallStatus; label: string }[] = [
@@ -383,8 +383,8 @@ export default function OutreachCallLogsPage() {
                                     type="button"
                                     onClick={() => setStatusFilter(tab.id)}
                                     className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition cursor-pointer ${active
-                                            ? "bg-[var(--color-primary)] text-white shadow-2xs"
-                                            : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
+                                        ? "bg-[var(--color-primary)] text-white shadow-2xs"
+                                        : "bg-slate-50 text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                                         }`}
                                 >
                                     {tab.label}
@@ -440,8 +440,8 @@ export default function OutreachCallLogsPage() {
                                                 <div className="flex items-start gap-2.5">
                                                     <span
                                                         className={`mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-full ${call.status === "COMPLETED"
-                                                                ? "bg-emerald-50 text-emerald-600"
-                                                                : "bg-slate-100 text-slate-500"
+                                                            ? "bg-emerald-50 text-emerald-600"
+                                                            : "bg-slate-100 text-slate-500"
                                                             }`}
                                                     >
                                                         <PhoneOutgoing className="h-3.5 w-3.5" />
@@ -710,15 +710,15 @@ export default function OutreachCallLogsPage() {
                                             )}
                                             <div
                                                 className={`max-w-[78%] rounded-2xl px-4 py-2.5 text-sm shadow-2xs ${isAssistant
-                                                        ? "rounded-tl-sm border border-slate-200 bg-white text-slate-800"
-                                                        : "rounded-tr-sm bg-[var(--color-primary)] text-white"
+                                                    ? "rounded-tl-sm border border-slate-200 bg-white text-slate-800"
+                                                    : "rounded-tr-sm bg-[var(--color-primary)] text-white"
                                                     }`}
                                             >
                                                 <div className="flex items-center justify-between gap-4 mb-0.5">
                                                     <span
                                                         className={`text-[10px] font-bold uppercase ${isAssistant
-                                                                ? "text-[var(--color-primary)]"
-                                                                : "text-[var(--color-primary-light)]"
+                                                            ? "text-[var(--color-primary)]"
+                                                            : "text-[var(--color-primary-light)]"
                                                             }`}
                                                     >
                                                         {isAssistant ? "AI Agent" : "Recipient"}
@@ -726,8 +726,8 @@ export default function OutreachCallLogsPage() {
                                                     {turn.ts && (
                                                         <span
                                                             className={`text-[10px] ${isAssistant
-                                                                    ? "text-slate-400"
-                                                                    : "text-[var(--color-primary-light)]"
+                                                                ? "text-slate-400"
+                                                                : "text-[var(--color-primary-light)]"
                                                                 }`}
                                                         >
                                                             {new Date(turn.ts).toLocaleTimeString("en-IN", {

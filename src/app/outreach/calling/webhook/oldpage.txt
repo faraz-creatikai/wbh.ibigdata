@@ -1,0 +1,871 @@
+"use client"
+
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react"
+import Link from "next/link"
+import toast, { Toaster } from "react-hot-toast"
+import {
+    AlertTriangle,
+    ArrowLeft,
+    ArrowRight,
+    BadgeCheck,
+    CalendarClock,
+    Check,
+    CheckCircle2,
+    ChevronDown,
+    Clock,
+    Copy,
+    Eye,
+    History,
+    Info,
+    Loader2,
+    Mail,
+    MessagesSquare,
+    Minus,
+    PhoneMissed,
+    PhoneOff,
+    Plus,
+    RefreshCcw,
+    RotateCcw,
+    Save,
+    Search,
+    Smartphone,
+    Sparkles,
+    ThumbsDown,
+    ThumbsUp,
+    Webhook,
+    X,
+    XCircle,
+} from "lucide-react"
+
+import {
+    getOutreachWebhookSettings,
+    saveOutreachWebhookSettings,
+    getOutreachWebhookLogs,
+    getWebhookTemplates,
+} from "@/store/outreachcalling/outreachcalling"
+import {
+    OutreachWebhookLog,
+    OutreachWebhookSetting,
+    SaveOutreachWebhookSettingsPayload,
+    WebhookChannel,
+    WebhookOutcome,
+    WebhookTemplate,
+} from "@/store/outreachcalling/outreachcalling.interface"
+
+// =====================================================================
+// STATIC DEFINITIONS
+// =====================================================================
+type Slot = "whatsappBaileysTemplateId" | "whatsappMetaTemplateId" | "emailTemplateId"
+type ChannelKey = "whatsappBaileysEnabled" | "whatsappMetaEnabled" | "emailEnabled"
+
+const CHANNELS: {
+    key: ChannelKey
+    slot: Slot
+    log: WebhookChannel
+    kind: "whatsapp" | "email"
+    title: string
+    short: string
+    desc: string
+    icon: React.ElementType
+    tone: string
+}[] = [
+        {
+            key: "whatsappBaileysEnabled",
+            slot: "whatsappBaileysTemplateId",
+            log: "whatsapp_baileys",
+            kind: "whatsapp",
+            title: "Linked WhatsApp",
+            short: "WhatsApp (linked)",
+            desc: "Sends from your linked WhatsApp number. Any WhatsApp template works.",
+            icon: Smartphone,
+            tone: "bg-emerald-50 text-emerald-600",
+        },
+        {
+            key: "whatsappMetaEnabled",
+            slot: "whatsappMetaTemplateId",
+            log: "whatsapp_meta",
+            kind: "whatsapp",
+            title: "Official WhatsApp",
+            short: "WhatsApp (official)",
+            desc: "Sends through the official WhatsApp Business account. Only Meta-approved templates.",
+            icon: BadgeCheck,
+            tone: "bg-sky-50 text-sky-600",
+        },
+        {
+            key: "emailEnabled",
+            slot: "emailTemplateId",
+            log: "email",
+            kind: "email",
+            title: "Email",
+            short: "Email",
+            desc: "Sends an email if the customer has a valid email address.",
+            icon: Mail,
+            tone: "bg-violet-50 text-violet-600",
+        },
+    ]
+
+type OutcomeDef = {
+    id: WebhookOutcome
+    title: string
+    desc: string
+    icon: React.ElementType
+    tone: string
+    ai?: boolean // only produced when Smart analysis is on
+    inherits?: boolean // falls back to the "Had a conversation" rule when not customised
+}
+
+const OUTCOMES: OutcomeDef[] = [
+    { id: "NO_ANSWER", title: "No answer", desc: "Never picked up, declined, busy, switched off or reached voicemail.", icon: PhoneMissed, tone: "bg-slate-100 text-slate-600" },
+    { id: "NO_CONVERSATION", title: "Picked up, no real talk", desc: "Answered, but the call was too short or the customer barely replied.", icon: PhoneOff, tone: "bg-amber-50 text-amber-600" },
+    { id: "CONVERSATION", title: "Had a conversation", desc: "A real conversation happened. Also the default for the three outcomes below.", icon: MessagesSquare, tone: "bg-sky-50 text-sky-600" },
+    { id: "INTERESTED", title: "Interested", desc: "Wants to proceed or agreed to a visit or next step.", icon: ThumbsUp, tone: "bg-emerald-50 text-emerald-600", ai: true, inherits: true },
+    { id: "CALLBACK", title: "Wants a callback", desc: "Asked to be called again later.", icon: CalendarClock, tone: "bg-violet-50 text-violet-600", ai: true, inherits: true },
+    { id: "NOT_INTERESTED", title: "Not interested", desc: "Clearly declined. Never falls back to another message, so nothing is sent unless you pick one.", icon: ThumbsDown, tone: "bg-rose-50 text-rose-600", ai: true },
+]
+
+const VARIABLES: { name: string; ai?: boolean; hint: string }[] = [
+    { name: "customerName", hint: "Customer's name" },
+    { name: "name", hint: "Same as customerName" },
+    { name: "phone", hint: "Customer's number" },
+    { name: "agentName", hint: "AI agent that made the call" },
+    { name: "adminName", hint: "Your name" },
+    { name: "adminPhone", hint: "Your phone number" },
+    { name: "companyName", hint: "Your company" },
+    { name: "visitDay", ai: true, hint: "Visit day the customer mentioned" },
+    { name: "visitTime", ai: true, hint: "Visit time the customer mentioned" },
+    { name: "requirement", ai: true, hint: "One line about what they want" },
+    { name: "summary", ai: true, hint: "One line call summary" },
+]
+
+// =====================================================================
+// FORM STATE <-> API
+// =====================================================================
+type RuleState = { custom: boolean } & Record<Slot, string | null>
+type Form = {
+    isEnabled: boolean
+    whatsappBaileysEnabled: boolean
+    whatsappMetaEnabled: boolean
+    emailEnabled: boolean
+    useAi: boolean
+    minDurationSec: number
+    minCallerTurns: number
+    rules: Record<WebhookOutcome, RuleState>
+}
+
+const emptyRule = (): RuleState => ({ custom: false, whatsappBaileysTemplateId: null, whatsappMetaTemplateId: null, emailTemplateId: null })
+
+const emptyForm = (): Form => ({
+    isEnabled: false,
+    whatsappBaileysEnabled: false,
+    whatsappMetaEnabled: false,
+    emailEnabled: false,
+    useAi: false,
+    minDurationSec: 20,
+    minCallerTurns: 2,
+    rules: Object.fromEntries(OUTCOMES.map((o) => [o.id, emptyRule()])) as Record<WebhookOutcome, RuleState>,
+})
+
+const fromSetting = (s?: OutreachWebhookSetting | null): Form => {
+    const f = emptyForm()
+    if (!s) return f
+    f.isEnabled = !!s.isEnabled
+    f.whatsappBaileysEnabled = !!s.whatsappBaileysEnabled
+    f.whatsappMetaEnabled = !!s.whatsappMetaEnabled
+    f.emailEnabled = !!s.emailEnabled
+    f.useAi = !!s.useAi
+    f.minDurationSec = s.minDurationSec ?? 20
+    f.minCallerTurns = s.minCallerTurns ?? 2
+    for (const r of s.rules || []) {
+        if (!f.rules[r.outcome]) continue
+        f.rules[r.outcome] = {
+            custom: true,
+            whatsappBaileysTemplateId: r.whatsappBaileysTemplateId || null,
+            whatsappMetaTemplateId: r.whatsappMetaTemplateId || null,
+            emailTemplateId: r.emailTemplateId || null,
+        }
+    }
+    return f
+}
+
+const hasAnyTemplate = (r: RuleState) => !!(r.whatsappBaileysTemplateId || r.whatsappMetaTemplateId || r.emailTemplateId)
+
+const toPayload = (f: Form): SaveOutreachWebhookSettingsPayload => ({
+    isEnabled: f.isEnabled,
+    whatsappBaileysEnabled: f.whatsappBaileysEnabled,
+    whatsappMetaEnabled: f.whatsappMetaEnabled,
+    emailEnabled: f.emailEnabled,
+    useAi: f.useAi,
+    minDurationSec: f.minDurationSec,
+    minCallerTurns: f.minCallerTurns,
+    // "Interested"/"Callback" send a rule only when customised (an empty custom rule = send nothing).
+    // Other outcomes send a rule only when a template is picked.
+    rules: OUTCOMES.filter((o) => (o.inherits ? f.rules[o.id].custom : hasAnyTemplate(f.rules[o.id]))).map((o) => ({
+        outcome: o.id,
+        whatsappBaileysTemplateId: f.rules[o.id].whatsappBaileysTemplateId,
+        whatsappMetaTemplateId: f.rules[o.id].whatsappMetaTemplateId,
+        emailTemplateId: f.rules[o.id].emailTemplateId,
+    })),
+})
+
+// =====================================================================
+// SMALL HELPERS
+// =====================================================================
+const when = (iso: string) =>
+    new Date(iso).toLocaleString("en-IN", { day: "2-digit", month: "short", hour: "2-digit", minute: "2-digit" })
+
+const card = "rounded-2xl border border-slate-200 bg-white shadow-sm"
+
+// =====================================================================
+// CUSTOM COMPONENTS
+// =====================================================================
+const Toggle = ({ on, onChange, label, disabled }: { on: boolean; onChange: (v: boolean) => void; label: string; disabled?: boolean }) => (
+    <button
+        type="button"
+        role="switch"
+        aria-checked={on}
+        aria-label={label}
+        disabled={disabled}
+        onClick={(e) => { e.stopPropagation(); onChange(!on) }}
+        className={`relative h-6 w-11 shrink-0 rounded-full transition-colors cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${on ? "bg-[var(--color-primary)]" : "bg-slate-300"}`}
+    >
+        <span className={`absolute left-0.5 top-0.5 h-5 w-5 rounded-full bg-white shadow transition-transform ${on ? "translate-x-5" : ""}`} />
+    </button>
+)
+
+const Stepper = ({ value, onChange, min, max, step, unit }: { value: number; onChange: (v: number) => void; min: number; max: number; step: number; unit: string }) => {
+    const clamp = (v: number) => Math.min(max, Math.max(min, v))
+    return (
+        <div className="inline-flex items-center rounded-xl border border-slate-200 bg-white shadow-sm">
+            <button type="button" aria-label="Decrease" disabled={value <= min} onClick={() => onChange(clamp(value - step))} className="flex h-10 w-10 items-center justify-center rounded-l-xl text-slate-500 hover:bg-slate-50 disabled:opacity-30 cursor-pointer disabled:cursor-default">
+                <Minus size={15} />
+            </button>
+            <div className="min-w-[88px] px-2 text-center">
+                <span className="text-base font-extrabold tabular-nums text-slate-900">{value}</span>
+                <span className="ml-1 text-xs font-semibold text-slate-400">{unit}</span>
+            </div>
+            <button type="button" aria-label="Increase" disabled={value >= max} onClick={() => onChange(clamp(value + step))} className="flex h-10 w-10 items-center justify-center rounded-r-xl text-slate-500 hover:bg-slate-50 disabled:opacity-30 cursor-pointer disabled:cursor-default">
+                <Plus size={15} />
+            </button>
+        </div>
+    )
+}
+
+const Pill = ({ children, tone = "bg-slate-100 text-slate-600" }: { children: React.ReactNode; tone?: string }) => (
+    <span className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold ${tone}`}>{children}</span>
+)
+
+const Modal = ({ title, sub, onClose, children, footer, wide }: { title: string; sub?: string; onClose: () => void; children: React.ReactNode; footer?: React.ReactNode; wide?: boolean }) => {
+    useEffect(() => {
+        const k = (e: KeyboardEvent) => { if (e.key === "Escape") onClose() }
+        document.addEventListener("keydown", k)
+        return () => document.removeEventListener("keydown", k)
+    }, [onClose])
+    return (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 p-4 backdrop-blur-[1px]" onMouseDown={onClose}>
+            <div role="dialog" aria-label={title} onMouseDown={(e) => e.stopPropagation()} className={`flex max-h-[85vh] w-full flex-col overflow-hidden rounded-2xl bg-white shadow-2xl ${wide ? "max-w-xl" : "max-w-md"}`}>
+                <div className="flex items-start justify-between gap-3 border-b border-slate-100 px-5 py-4">
+                    <div className="min-w-0">
+                        <h3 className="truncate text-base font-extrabold text-slate-900">{title}</h3>
+                        {sub && <p className="mt-0.5 text-xs text-slate-500">{sub}</p>}
+                    </div>
+                    <button type="button" aria-label="Close" onClick={onClose} className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-100 hover:text-slate-700 cursor-pointer"><X size={18} /></button>
+                </div>
+                <div className="flex-1 overflow-y-auto p-5">{children}</div>
+                {footer && <div className="flex justify-end gap-2 border-t border-slate-100 px-5 py-3">{footer}</div>}
+            </div>
+        </div>
+    )
+}
+
+const Btn = ({ children, onClick, tone = "ghost", disabled, loading }: { children: React.ReactNode; onClick?: () => void; tone?: "ghost" | "primary" | "danger"; disabled?: boolean; loading?: boolean }) => (
+    <button
+        type="button"
+        onClick={onClick}
+        disabled={disabled || loading}
+        className={`inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2 text-xs font-bold transition cursor-pointer disabled:cursor-default disabled:opacity-40 ${tone === "primary"
+            ? "bg-[var(--color-primary)] text-white hover:bg-[var(--color-primary-dark)]"
+            : tone === "danger"
+                ? "bg-red-600 text-white hover:bg-red-700"
+                : "text-slate-600 hover:bg-slate-100"
+            }`}
+    >
+        {loading && <Loader2 size={13} className="animate-spin" />}
+        {children}
+    </button>
+)
+
+// Template dropdown with search + preview. Shows only templates of the right kind.
+const TemplatePicker = ({
+    value, options, fallback, onChange, onPreview, placeholder, disabled, emptyText,
+}: {
+    value: string | null
+    options: WebhookTemplate[]
+    fallback?: { id: string; name: string; status: string } | null
+    onChange: (id: string | null) => void
+    onPreview: (t: WebhookTemplate) => void
+    placeholder: string
+    disabled?: boolean
+    emptyText?: string
+}) => {
+    const [open, setOpen] = useState(false)
+    const [q, setQ] = useState("")
+    const root = useRef<HTMLDivElement>(null)
+    const search = useRef<HTMLInputElement>(null)
+
+    useEffect(() => {
+        if (!open) return
+        const out = (e: MouseEvent) => { if (!root.current?.contains(e.target as Node)) { setOpen(false); setQ("") } }
+        const esc = (e: KeyboardEvent) => { if (e.key === "Escape") { setOpen(false); setQ("") } }
+        document.addEventListener("mousedown", out)
+        document.addEventListener("keydown", esc)
+        setTimeout(() => search.current?.focus(), 0)
+        return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc) }
+    }, [open])
+
+    const term = q.trim().toLowerCase()
+    const shown = term ? options.filter((o) => `${o.name} ${o.subject || ""}`.toLowerCase().includes(term)) : options
+    const cur = options.find((o) => o.id === value)
+    const missing = !!value && !cur // saved template no longer in the Active list
+    const label = cur?.name || (missing ? fallback?.name || "Template unavailable" : "")
+
+    return (
+        <div ref={root} className="relative">
+            <div className="flex items-center gap-1.5">
+                <button
+                    type="button"
+                    disabled={disabled}
+                    onClick={() => setOpen((v) => !v)}
+                    className={`flex min-w-0 flex-1 items-center justify-between gap-2 rounded-xl border bg-white px-3 py-2 text-left text-xs shadow-sm transition cursor-pointer disabled:cursor-not-allowed disabled:opacity-50 ${open ? "border-[var(--color-primary)] ring-4 ring-[var(--color-primary-lighter)]" : "border-slate-200 hover:border-slate-300"}`}
+                >
+                    <span className={`truncate ${label ? "font-semibold text-slate-900" : "text-slate-400"}`}>{label || placeholder}</span>
+                    <ChevronDown size={14} className={`shrink-0 text-slate-400 transition-transform ${open ? "rotate-180" : ""}`} />
+                </button>
+                {cur && (
+                    <button type="button" aria-label="Preview template" title="Preview" onClick={() => onPreview(cur)} className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-slate-200 text-slate-500 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)] cursor-pointer">
+                        <Eye size={14} />
+                    </button>
+                )}
+            </div>
+            {missing && <p className="mt-1 flex items-center gap-1 text-[11px] font-semibold text-amber-600"><AlertTriangle size={11} /> This template is no longer available (inactive, deleted or not approved). Nothing will be sent for it.</p>}
+
+            {open && (
+                <div className="absolute left-0 right-0 top-full z-30 mt-1.5 rounded-xl border border-slate-200 bg-white shadow-xl">
+                    <div className="flex items-center gap-2 border-b border-slate-100 px-3 py-2">
+                        <Search size={13} className="shrink-0 text-slate-400" />
+                        <input ref={search} value={q} onChange={(e) => setQ(e.target.value)} placeholder="Search templates" className="w-full bg-transparent text-xs placeholder:text-slate-400 focus:outline-none" />
+                    </div>
+                    <ul className="max-h-56 overflow-y-auto p-1">
+                        <li onClick={() => { onChange(null); setOpen(false); setQ("") }} className="flex cursor-pointer items-center justify-between rounded-lg px-3 py-2 text-xs text-slate-500 hover:bg-slate-50">
+                            <span>Don&apos;t send on this channel</span>
+                            {!value && <Check size={14} className="text-[var(--color-primary)]" />}
+                        </li>
+                        {!shown.length && <li className="px-3 py-5 text-center text-xs text-slate-400">{options.length ? "No match" : emptyText || "No active templates of this type"}</li>}
+                        {shown.map((o) => (
+                            <li key={o.id} onClick={() => { onChange(o.id); setOpen(false); setQ("") }} className={`flex cursor-pointer items-center justify-between gap-2 rounded-lg px-3 py-2 hover:bg-[var(--color-primary-lighter)] ${o.id === value ? "bg-[var(--color-primary-lighter)]/60" : ""}`}>
+                                <span className="min-w-0">
+                                    <span className="block truncate text-xs font-semibold text-slate-900">{o.name}</span>
+                                    {(o.subject || o.body) && <span className="block truncate text-[11px] text-slate-400">{o.subject || o.body}</span>}
+                                </span>
+                                {o.id === value && <Check size={14} className="shrink-0 text-[var(--color-primary)]" />}
+                            </li>
+                        ))}
+                    </ul>
+                </div>
+            )}
+        </div>
+    )
+}
+
+const highlightVars = (text: string) =>
+    text.split(/(\{\{\s*[\w.]+\s*\}\})/g).map((part, i) =>
+        /^\{\{/.test(part)
+            ? <span key={i} className="rounded bg-[var(--color-primary-lighter)] px-1 font-semibold text-[var(--color-primary)]">{part}</span>
+            : <React.Fragment key={i}>{part}</React.Fragment>
+    )
+
+// =====================================================================
+// PAGE
+// =====================================================================
+export default function OutreachWebhookSettingsPage() {
+    const [tab, setTab] = useState<"settings" | "activity">("settings")
+    const [loading, setLoading] = useState(true)
+    const [form, setForm] = useState<Form>(emptyForm())
+    const [saved, setSaved] = useState(JSON.stringify(emptyForm()))
+    const [setting, setSetting] = useState<OutreachWebhookSetting | null>(null)
+    const [templates, setTemplates] = useState<WebhookTemplate[]>([])
+    const [templatesError, setTemplatesError] = useState("")
+    const [saving, setSaving] = useState(false)
+
+    const [logs, setLogs] = useState<OutreachWebhookLog[]>([])
+    const [logsLoading, setLogsLoading] = useState(false)
+    const [logsLoaded, setLogsLoaded] = useState(false)
+    const [logChannel, setLogChannel] = useState<"all" | WebhookChannel>("all")
+    const [logStatus, setLogStatus] = useState<"all" | OutreachWebhookLog["status"]>("all")
+
+    const [preview, setPreview] = useState<WebhookTemplate | null>(null)
+    const [openLog, setOpenLog] = useState<OutreachWebhookLog | null>(null)
+    const [confirmDiscard, setConfirmDiscard] = useState(false)
+
+    const dirty = JSON.stringify(form) !== saved
+    const patch = (p: Partial<Form>) => setForm((f) => ({ ...f, ...p }))
+    const patchRule = (o: WebhookOutcome, p: Partial<RuleState>) =>
+        setForm((f) => ({ ...f, rules: { ...f.rules, [o]: { ...f.rules[o], ...p } } }))
+
+    // ---------- load ----------
+    useEffect(() => {
+        let alive = true
+        Promise.all([getOutreachWebhookSettings(), getWebhookTemplates()]).then(([s, t]) => {
+            if (!alive) return
+            if (s.success) {
+                const next = fromSetting(s.data)
+                setSetting(s.data || null)
+                setForm(next)
+                setSaved(JSON.stringify(next))
+            } else toast.error(s.message || "Could not load webhook settings")
+            if (t.success) setTemplates((t.data || []).filter((x) => String(x.status).toLowerCase() === "active"))
+            else setTemplatesError(t.message || "Could not load templates")
+            setLoading(false)
+        })
+        return () => { alive = false }
+    }, [])
+
+    const loadLogs = useCallback(async () => {
+        setLogsLoading(true)
+        const res = await getOutreachWebhookLogs(100)
+        setLogsLoading(false)
+        setLogsLoaded(true)
+        if (res.success) setLogs(res.data || [])
+        else toast.error(res.message || "Could not load activity")
+    }, [])
+
+    useEffect(() => { if (tab === "activity" && !logsLoaded) loadLogs() }, [tab, logsLoaded, loadLogs])
+
+    // warn before closing the tab with unsaved changes
+    useEffect(() => {
+        if (!dirty) return
+        const h = (e: BeforeUnloadEvent) => { e.preventDefault(); e.returnValue = "" }
+        window.addEventListener("beforeunload", h)
+        return () => window.removeEventListener("beforeunload", h)
+    }, [dirty])
+
+    // ---------- save ----------
+    const save = async () => {
+        setSaving(true)
+        const res = await saveOutreachWebhookSettings(toPayload(form))
+        setSaving(false)
+        if (!res.success) return toast.error(res.message || "Could not save settings")
+        setForm(form)
+        setSaved(JSON.stringify(form))
+        toast.success("Webhook settings saved")
+    }
+
+    const discard = () => { setForm(JSON.parse(saved)); setConfirmDiscard(false) }
+
+    // ---------- derived ----------
+    const channelsOn = CHANNELS.filter((c) => form[c.key])
+    const tplFor = (kind: "whatsapp" | "email") => templates.filter((t) => t.type === kind)
+    // Official WhatsApp can only send templates Meta has approved
+    const optionsFor = (c: (typeof CHANNELS)[number]) =>
+        c.log === "whatsapp_meta" ? tplFor("whatsapp").filter((t) => t.metaStatus === "APPROVED") : tplFor(c.kind)
+    const refFor = (o: WebhookOutcome, slot: Slot) => {
+        const r = setting?.rules?.find((x) => x.outcome === o)
+        const ref = slot === "whatsappBaileysTemplateId" ? r?.whatsappBaileysTemplate : slot === "whatsappMetaTemplateId" ? r?.whatsappMetaTemplate : r?.emailTemplate
+        return ref || null
+    }
+
+    const configured = OUTCOMES.filter((o) => {
+        const r = form.rules[o.id]
+        return channelsOn.some((c) => !!r[c.slot])
+    })
+    const aiOutcomeConfigured = OUTCOMES.some((o) => o.ai && channelsOn.some((c) => !!form.rules[o.id][c.slot]))
+    const warnings: string[] = []
+    if (form.isEnabled && channelsOn.length === 0) warnings.push("Turn on at least one channel.")
+    if (form.isEnabled && channelsOn.length > 0 && configured.length === 0) warnings.push("Pick a template for at least one outcome, or nothing will be sent.")
+    if (form.isEnabled && !form.useAi && aiOutcomeConfigured) warnings.push("Interested, Callback and Not interested only happen with Smart analysis turned on.")
+
+    const stats = useMemo(() => ({
+        sent: logs.filter((l) => l.status === "sent").length,
+        failed: logs.filter((l) => l.status === "failed").length,
+        processing: logs.filter((l) => l.status === "processing").length,
+    }), [logs])
+    const shownLogs = logs.filter((l) => (logChannel === "all" || l.channel === logChannel) && (logStatus === "all" || l.status === logStatus))
+
+    const copyVar = (name: string) => {
+        navigator.clipboard?.writeText(`{{${name}}}`).then(() => toast.success(`Copied {{${name}}}`), () => { })
+    }
+
+    if (loading) return <div className="flex justify-center py-32"><Loader2 className="animate-spin text-slate-400" /></div>
+
+    return (
+        <div className="mx-auto w-full max-w-5xl pb-28 text-slate-900">
+            <Toaster position="top-right" toastOptions={{ duration: 3500 }} />
+
+            {/* ================= HEADER ================= */}
+            <div className={`${card} mb-5 overflow-hidden`}>
+                <div className="flex flex-col gap-4 bg-gradient-to-r from-[var(--color-primary-lighter)] to-white p-5 sm:flex-row sm:items-center sm:justify-between">
+                    <div className="flex items-start gap-3.5">
+                        <Link
+                            href="/outreach/calling"
+                            aria-label="Back to calling"
+                            onClick={(e: React.MouseEvent<HTMLAnchorElement>) => { if (dirty && !window.confirm("Discard unsaved changes?")) e.preventDefault() }}
+                            className="mt-0.5 rounded-lg p-2 text-slate-500 hover:bg-white/70"
+                        >
+                            <ArrowLeft size={18} />
+                        </Link>
+                        <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-2xl border border-[var(--color-primary-light)] bg-white text-[var(--color-primary)] shadow-sm">
+                            <Webhook size={22} />
+                        </div>
+                        <div>
+                            <h1 className="text-xl font-extrabold text-[var(--color-primary)]">Call Webhook</h1>
+                            <p className="mt-0.5 max-w-md text-xs font-medium text-slate-500">
+                                Automatically send a WhatsApp message or email to the customer when an AI call ends, based on what happened on the call.
+                            </p>
+                        </div>
+                    </div>
+
+                    <div className="flex items-center gap-3 rounded-2xl border border-slate-200 bg-white px-4 py-3 shadow-sm">
+                        <div className="text-right">
+                            <p className="text-sm font-extrabold text-slate-900">{form.isEnabled ? "Follow-ups are ON" : "Follow-ups are OFF"}</p>
+                            <p className="text-[11px] text-slate-500">{form.isEnabled ? "Runs after every call" : "No messages are sent"}</p>
+                        </div>
+                        <Toggle on={form.isEnabled} onChange={(isEnabled) => patch({ isEnabled })} label="Enable call webhook" />
+                    </div>
+                </div>
+
+                <div className="flex gap-1 border-t border-slate-100 px-3">
+                    {([
+                        ["settings", "Settings", Webhook],
+                        ["activity", "Activity", History],
+                    ] as const).map(([id, label, Icon]) => (
+                        <button
+                            key={id}
+                            type="button"
+                            onClick={() => setTab(id)}
+                            className={`relative flex items-center gap-2 px-4 py-3 text-xs font-bold transition cursor-pointer ${tab === id ? "text-[var(--color-primary)]" : "text-slate-500 hover:text-slate-800"}`}
+                        >
+                            <Icon size={14} /> {label}
+                            {tab === id && <span className="absolute inset-x-3 bottom-0 h-0.5 rounded-full bg-[var(--color-primary)]" />}
+                        </button>
+                    ))}
+                </div>
+            </div>
+
+            {tab === "settings" ? (
+                <div className="space-y-5">
+                    {/* ===== how it works ===== */}
+                    <div className="grid gap-3 sm:grid-cols-[1fr_auto_1fr_auto_1fr] sm:items-center">
+                        {[
+                            { n: 1, t: "Call ends", d: "The AI call finishes, for any reason.", i: PhoneOff },
+                            { n: 2, t: "Outcome detected", d: "No answer, short call, conversation, or (with AI) interested / callback.", i: Sparkles },
+                            { n: 3, t: "Message sent", d: "The template you picked is sent on every channel that is on.", i: Mail },
+                        ].flatMap((s, i, arr) => {
+                            const el = (
+                                <div key={s.n} className={`${card} flex items-start gap-3 p-4`}>
+                                    <span className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-[var(--color-primary-lighter)] text-[var(--color-primary)]"><s.i size={17} /></span>
+                                    <div>
+                                        <p className="text-sm font-bold text-slate-900">{s.n}. {s.t}</p>
+                                        <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{s.d}</p>
+                                    </div>
+                                </div>
+                            )
+                            return i < arr.length - 1 ? [el, <ArrowRight key={`a${i}`} size={18} className="hidden text-slate-300 sm:block" />] : [el]
+                        })}
+                    </div>
+
+                    {/* ===== status / warnings ===== */}
+                    {warnings.length > 0 ? (
+                        <div className="rounded-2xl border border-amber-200 bg-amber-50 p-4">
+                            <p className="mb-1.5 flex items-center gap-2 text-sm font-bold text-amber-800"><AlertTriangle size={16} /> Needs attention</p>
+                            <ul className="space-y-1 pl-6 text-xs font-medium text-amber-800 list-disc">{warnings.map((w) => <li key={w}>{w}</li>)}</ul>
+                        </div>
+                    ) : form.isEnabled ? (
+                        <div className="flex items-center gap-2.5 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-semibold text-emerald-800">
+                            <CheckCircle2 size={16} /> Ready: {channelsOn.length} {channelsOn.length === 1 ? "channel" : "channels"} on, {configured.length} of {OUTCOMES.length} outcomes will send a message.
+                        </div>
+                    ) : null}
+
+                    {/* ===== channels ===== */}
+                    <section className={`${card} p-5`}>
+                        <h2 className="text-sm font-extrabold text-slate-900">1. Channels</h2>
+                        <p className="mb-4 mt-0.5 text-xs text-slate-500">Choose where follow-ups go. You can turn on more than one, each sends its own message.</p>
+                        <div className="grid gap-3 md:grid-cols-3">
+                            {CHANNELS.map((c) => {
+                                const on = form[c.key]
+                                return (
+                                    <div key={c.key} onClick={() => patch({ [c.key]: !on } as Partial<Form>)} className={`flex cursor-pointer flex-col gap-3 rounded-2xl border p-4 transition ${on ? "border-[var(--color-primary)] bg-[var(--color-primary-lighter)]/30 shadow-sm" : "border-slate-200 hover:border-slate-300"}`}>
+                                        <div className="flex items-center justify-between">
+                                            <span className={`flex h-10 w-10 items-center justify-center rounded-xl ${c.tone}`}><c.icon size={19} /></span>
+                                            <Toggle on={on} onChange={(v) => patch({ [c.key]: v } as Partial<Form>)} label={c.title} />
+                                        </div>
+                                        <div>
+                                            <p className="text-sm font-bold text-slate-900">{c.title}</p>
+                                            <p className="mt-0.5 text-xs leading-relaxed text-slate-500">{c.desc}</p>
+                                        </div>
+                                    </div>
+                                )
+                            })}
+                        </div>
+                        {form.whatsappMetaEnabled && (
+                            <p className="mt-3 flex items-start gap-2 rounded-xl bg-sky-50 px-3 py-2 text-xs font-medium text-sky-800"><Info size={14} className="mt-0.5 shrink-0" /> The official WhatsApp (Meta) account must be connected, or saving will be refused.</p>
+                        )}
+                    </section>
+
+                    {/* ===== outcome detection ===== */}
+                    <section className={`${card} p-5`}>
+                        <h2 className="text-sm font-extrabold text-slate-900">2. How a call is judged</h2>
+                        <p className="mb-4 mt-0.5 text-xs text-slate-500">A call that was answered counts as a real conversation only if it clears both limits below.</p>
+
+                        <div className="grid gap-4 md:grid-cols-2">
+                            <div className="rounded-2xl border border-slate-200 p-4">
+                                <p className="text-xs font-bold text-slate-700">Minimum call length</p>
+                                <p className="mb-3 mt-0.5 text-xs text-slate-500">Shorter answered calls count as &ldquo;Picked up, no real talk&rdquo;.</p>
+                                <Stepper value={form.minDurationSec} onChange={(minDurationSec) => patch({ minDurationSec })} min={0} max={600} step={5} unit="sec" />
+                            </div>
+                            <div className="rounded-2xl border border-slate-200 p-4">
+                                <p className="text-xs font-bold text-slate-700">Minimum customer replies</p>
+                                <p className="mb-3 mt-0.5 text-xs text-slate-500">Fewer replies than this also counts as &ldquo;no real talk&rdquo;.</p>
+                                <Stepper value={form.minCallerTurns} onChange={(minCallerTurns) => patch({ minCallerTurns })} min={0} max={20} step={1} unit="replies" />
+                            </div>
+                        </div>
+
+                        <div onClick={() => patch({ useAi: !form.useAi })} className={`mt-4 flex cursor-pointer items-start gap-3.5 rounded-2xl border p-4 transition ${form.useAi ? "border-[var(--color-primary)] bg-[var(--color-primary-lighter)]/30" : "border-slate-200 hover:border-slate-300"}`}>
+                            <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-violet-50 text-violet-600"><Sparkles size={19} /></span>
+                            <div className="flex-1">
+                                <p className="text-sm font-bold text-slate-900">Smart analysis (AI)</p>
+                                <p className="mt-0.5 text-xs leading-relaxed text-slate-500">
+                                    For real conversations only, AI reads the transcript once to tell whether the customer is <b>interested</b>, wants a <b>callback</b> or is <b>not interested</b>, and fills <code className="rounded bg-slate-100 px-1">{"{{visitDay}}"}</code>, <code className="rounded bg-slate-100 px-1">{"{{visitTime}}"}</code>, <code className="rounded bg-slate-100 px-1">{"{{requirement}}"}</code> and <code className="rounded bg-slate-100 px-1">{"{{summary}}"}</code>. It costs one small AI call per conversation. If it fails, the call is treated as a normal conversation.
+                                </p>
+                            </div>
+                            <Toggle on={form.useAi} onChange={(useAi) => patch({ useAi })} label="Smart analysis" />
+                        </div>
+                    </section>
+
+                    {/* ===== what to send ===== */}
+                    <section className={`${card} p-5`}>
+                        <h2 className="text-sm font-extrabold text-slate-900">3. What to send</h2>
+                        <p className="mb-4 mt-0.5 text-xs text-slate-500">Pick a template for each outcome. Leave it empty to send nothing for that outcome.</p>
+
+                        {channelsOn.length === 0 && (
+                            <div className="mb-4 rounded-xl border border-dashed border-slate-300 bg-slate-50 px-4 py-6 text-center text-xs font-semibold text-slate-500">Turn on a channel in step 1 to choose templates.</div>
+                        )}
+                        {templatesError && (
+                            <p className="mb-4 flex items-start gap-2 rounded-xl bg-red-50 px-3 py-2 text-xs font-semibold text-red-700"><XCircle size={14} className="mt-0.5 shrink-0" /> {templatesError}</p>
+                        )}
+
+                        <div className="space-y-3">
+                            {OUTCOMES.map((o) => {
+                                const r = form.rules[o.id]
+                                const locked = !!o.ai && !form.useAi
+                                const showPickers = channelsOn.length > 0 && (!o.inherits || r.custom)
+                                const sendsNothing = channelsOn.length > 0 && showPickers && !channelsOn.some((c) => !!r[c.slot])
+                                return (
+                                    <div key={o.id} className={`rounded-2xl border p-4 ${locked ? "border-dashed border-slate-300 bg-slate-50/60" : "border-slate-200"}`}>
+                                        <div className="flex flex-wrap items-start justify-between gap-3">
+                                            <div className="flex min-w-0 items-start gap-3">
+                                                <span className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl ${o.tone}`}><o.icon size={18} /></span>
+                                                <div className="min-w-0">
+                                                    <p className="flex flex-wrap items-center gap-1.5 text-sm font-bold text-slate-900">
+                                                        {o.title}
+                                                        {o.ai && <Pill tone="bg-violet-50 text-violet-700"><Sparkles size={10} /> Needs Smart analysis</Pill>}
+                                                    </p>
+                                                    <p className="mt-0.5 max-w-lg text-xs leading-relaxed text-slate-500">{o.desc}</p>
+                                                </div>
+                                            </div>
+
+                                            {o.inherits && channelsOn.length > 0 && (
+                                                <div className="flex rounded-xl bg-slate-100 p-1">
+                                                    {([
+                                                        [false, "Same as conversation"],
+                                                        [true, "Custom"],
+                                                    ] as const).map(([val, label]) => (
+                                                        <button key={label} type="button" onClick={() => patchRule(o.id, { custom: val })} className={`rounded-lg px-3 py-1.5 text-[11px] font-bold transition cursor-pointer ${r.custom === val ? "bg-white text-slate-900 shadow-sm" : "text-slate-500 hover:text-slate-800"}`}>{label}</button>
+                                                    ))}
+                                                </div>
+                                            )}
+                                        </div>
+
+                                        {locked && (
+                                            <p className="mt-3 flex flex-wrap items-center gap-2 text-xs font-medium text-slate-500">
+                                                <Info size={13} /> This outcome never happens while Smart analysis is off.
+                                                <button type="button" onClick={() => patch({ useAi: true })} className="font-bold text-[var(--color-primary)] hover:underline cursor-pointer">Turn it on</button>
+                                            </p>
+                                        )}
+
+                                        {showPickers && (
+                                            <div className="mt-4 grid gap-3 md:grid-cols-3">
+                                                {channelsOn.map((c) => (
+                                                    <div key={c.key}>
+                                                        <p className="mb-1.5 flex items-center gap-1.5 text-[11px] font-bold uppercase tracking-wide text-slate-400"><c.icon size={12} /> {c.short}</p>
+                                                        <TemplatePicker
+                                                            value={r[c.slot]}
+                                                            options={optionsFor(c)}
+                                                            emptyText={c.log === "whatsapp_meta" ? "No Meta-approved templates yet. Submit one for review on the WhatsApp templates page." : undefined}
+                                                            fallback={refFor(o.id, c.slot)}
+                                                            onChange={(id) => patchRule(o.id, { [c.slot]: id } as Partial<RuleState>)}
+                                                            onPreview={setPreview}
+                                                            placeholder="Choose template"
+                                                        />
+                                                    </div>
+                                                ))}
+                                            </div>
+                                        )}
+
+                                        {o.inherits && channelsOn.length > 0 && !r.custom && (
+                                            <p className="mt-3 text-xs font-medium text-slate-500">Uses whatever you set for <b>Had a conversation</b>.</p>
+                                        )}
+                                        {sendsNothing && (
+                                            <p className="mt-3 flex items-center gap-1.5 text-xs font-semibold text-slate-400"><PhoneOff size={12} /> Nothing will be sent for this outcome.</p>
+                                        )}
+                                    </div>
+                                )
+                            })}
+                        </div>
+                    </section>
+
+                    {/* ===== variables ===== */}
+                    <section className={`${card} p-5`}>
+                        <h2 className="text-sm font-extrabold text-slate-900">Variables you can use in templates</h2>
+                        <p className="mb-4 mt-0.5 text-xs text-slate-500">Click one to copy it. An unknown or empty variable is left blank, never printed as <code className="rounded bg-slate-100 px-1">{"{{text}}"}</code>. Official WhatsApp fills its own variables.</p>
+                        <div className="flex flex-wrap gap-2">
+                            {VARIABLES.map((v) => (
+                                <button key={v.name} type="button" title={v.hint} onClick={() => copyVar(v.name)} className={`group inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1.5 text-xs font-semibold transition cursor-pointer ${v.ai ? "border-violet-200 bg-violet-50 text-violet-700 hover:border-violet-300" : "border-slate-200 bg-white text-slate-700 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)]"}`}>
+                                    {`{{${v.name}}}`}
+                                    {v.ai && <Sparkles size={11} />}
+                                    <Copy size={11} className="text-slate-300 group-hover:text-current" />
+                                </button>
+                            ))}
+                        </div>
+                        <p className="mt-3 flex items-center gap-1.5 text-[11px] font-medium text-slate-400"><Sparkles size={11} className="text-violet-500" /> Purple variables are filled only when Smart analysis is on.</p>
+                    </section>
+                </div>
+            ) : (
+                /* ================= ACTIVITY ================= */
+                <div className="space-y-4">
+                    <div className="grid grid-cols-3 gap-3">
+                        {[
+                            { label: "Sent", value: stats.sent, tone: "text-emerald-600", icon: CheckCircle2 },
+                            { label: "Failed", value: stats.failed, tone: "text-red-600", icon: XCircle },
+                            { label: "In progress", value: stats.processing, tone: "text-amber-600", icon: Clock },
+                        ].map((s) => (
+                            <div key={s.label} className={`${card} flex items-center gap-3 px-4 py-3`}>
+                                <s.icon size={20} className={s.tone} />
+                                <div>
+                                    <p className="text-xl font-extrabold text-slate-900">{s.value}</p>
+                                    <p className="text-[11px] font-medium text-slate-500">{s.label}</p>
+                                </div>
+                            </div>
+                        ))}
+                    </div>
+
+                    <div className={`${card} p-4`}>
+                        <div className="mb-3 flex flex-wrap items-center justify-between gap-3">
+                            <div className="flex flex-wrap items-center gap-1.5">
+                                {([["all", "All channels"], ["whatsapp_baileys", "WhatsApp (linked)"], ["whatsapp_meta", "WhatsApp (official)"], ["email", "Email"]] as const).map(([id, label]) => (
+                                    <button key={id} type="button" onClick={() => setLogChannel(id)} className={`rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${logChannel === id ? "border-[var(--color-primary)] bg-[var(--color-primary)] text-white" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>{label}</button>
+                                ))}
+                                <span className="mx-1 h-4 w-px bg-slate-200" />
+                                {([["all", "Any status"], ["sent", "Sent"], ["failed", "Failed"], ["processing", "In progress"]] as const).map(([id, label]) => (
+                                    <button key={id} type="button" onClick={() => setLogStatus(id)} className={`rounded-full border px-3 py-1 text-[11px] font-bold transition cursor-pointer ${logStatus === id ? "border-slate-800 bg-slate-800 text-white" : "border-slate-200 bg-white text-slate-500 hover:bg-slate-50"}`}>{label}</button>
+                                ))}
+                            </div>
+                            <button type="button" onClick={loadLogs} disabled={logsLoading} className="flex items-center gap-1.5 text-xs font-bold text-slate-500 hover:text-[var(--color-primary)] cursor-pointer disabled:opacity-50">
+                                <RefreshCcw size={13} className={logsLoading ? "animate-spin" : ""} /> Refresh
+                            </button>
+                        </div>
+
+                        {logsLoading && !logs.length ? (
+                            <div className="space-y-2">{[1, 2, 3].map((i) => <div key={i} className="h-16 animate-pulse rounded-xl bg-slate-100" />)}</div>
+                        ) : shownLogs.length === 0 ? (
+                            <div className="py-14 text-center">
+                                <History className="mx-auto mb-2 text-slate-300" size={30} />
+                                <p className="text-sm font-bold text-slate-700">{logs.length ? "Nothing matches these filters" : "No follow-ups sent yet"}</p>
+                                <p className="mt-1 text-xs text-slate-500">{logs.length ? "Try a different filter." : "Messages sent by the call webhook will show up here."}</p>
+                            </div>
+                        ) : (
+                            <ul className="space-y-2">
+                                {shownLogs.map((l) => {
+                                    const ch = CHANNELS.find((c) => c.log === l.channel)
+                                    const oc = OUTCOMES.find((o) => o.id === l.outcome)
+                                    return (
+                                        <li key={l.id} onClick={() => setOpenLog(l)} className="flex cursor-pointer items-center gap-3 rounded-xl border border-slate-200 px-3.5 py-3 transition hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)]/20">
+                                            {ch && <span className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl ${ch.tone}`}><ch.icon size={16} /></span>}
+                                            <div className="min-w-0 flex-1">
+                                                <p className="truncate text-sm font-bold text-slate-900">{ch?.short || l.channel}</p>
+                                                <p className="truncate text-xs text-slate-500">{oc?.title || l.outcome} · {when(l.createdAt)}{l.aiUsed ? " · AI" : ""}</p>
+                                                {l.status === "failed" && l.error && <p className="mt-0.5 truncate text-[11px] font-medium text-red-600">{l.error}</p>}
+                                            </div>
+                                            {l.status === "sent" && <Pill tone="bg-emerald-50 text-emerald-700"><CheckCircle2 size={11} /> Sent</Pill>}
+                                            {l.status === "failed" && <Pill tone="bg-red-50 text-red-700"><XCircle size={11} /> Failed</Pill>}
+                                            {l.status === "processing" && <Pill tone="bg-amber-50 text-amber-700"><Loader2 size={11} className="animate-spin" /> Sending</Pill>}
+                                        </li>
+                                    )
+                                })}
+                            </ul>
+                        )}
+                    </div>
+                </div>
+            )}
+
+            {/* ================= SAVE BAR ================= */}
+            {dirty && tab === "settings" && (
+                <div className="fixed inset-x-0 bottom-4 z-40 flex justify-center px-4">
+                    <div className="flex w-full max-w-xl items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white/95 px-4 py-3 shadow-2xl backdrop-blur">
+                        <p className="flex items-center gap-2 text-xs font-bold text-amber-700"><span className="h-2 w-2 rounded-full bg-amber-500" /> Unsaved changes</p>
+                        <div className="flex gap-2">
+                            <Btn onClick={() => setConfirmDiscard(true)} disabled={saving}><RotateCcw size={13} /> Discard</Btn>
+                            <Btn tone="primary" onClick={save} loading={saving}><Save size={13} /> Save settings</Btn>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* ================= DIALOGS ================= */}
+            {confirmDiscard && (
+                <Modal title="Discard changes?" sub="Your edits since the last save will be lost." onClose={() => setConfirmDiscard(false)} footer={<><Btn onClick={() => setConfirmDiscard(false)}>Keep editing</Btn><Btn tone="danger" onClick={discard}>Discard</Btn></>}>
+                    <p className="text-sm text-slate-600">The webhook will go back to the settings you saved last.</p>
+                </Modal>
+            )}
+
+            {preview && (
+                <Modal title={preview.name} sub={preview.type === "email" ? "Email template" : "WhatsApp template"} wide onClose={() => setPreview(null)} footer={<Btn onClick={() => setPreview(null)}>Close</Btn>}>
+                    {preview.subject && (
+                        <div className="mb-4">
+                            <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">Subject</p>
+                            <p className="text-sm font-semibold text-slate-900">{highlightVars(preview.subject)}</p>
+                        </div>
+                    )}
+                    <p className="mb-1 text-[11px] font-bold uppercase tracking-wide text-slate-400">Message</p>
+                    <div className="whitespace-pre-wrap rounded-xl bg-slate-50 p-4 text-sm leading-relaxed text-slate-800">
+                        {preview.body ? highlightVars(preview.body.replace(/<[^>]+>/g, "")) : <span className="text-slate-400">No preview available for this template.</span>}
+                    </div>
+                </Modal>
+            )}
+
+            {openLog && (
+                <Modal title="Follow-up details" sub={when(openLog.createdAt)} onClose={() => setOpenLog(null)} footer={<Btn onClick={() => setOpenLog(null)}>Close</Btn>}>
+                    <dl className="space-y-3 text-sm">
+                        {([
+                            ["Channel", CHANNELS.find((c) => c.log === openLog.channel)?.short || openLog.channel],
+                            ["Outcome", OUTCOMES.find((o) => o.id === openLog.outcome)?.title || openLog.outcome],
+                            ["Status", openLog.status],
+                            ["Provider", openLog.provider || "-"],
+                            ["Smart analysis", openLog.aiUsed ? "Used" : "Not used"],
+                            ["Call ID", openLog.callId],
+                        ] as const).map(([k, v]) => (
+                            <div key={k} className="flex items-start justify-between gap-4 border-b border-slate-100 pb-2">
+                                <dt className="text-xs font-semibold text-slate-500">{k}</dt>
+                                <dd className="break-all text-right text-xs font-bold capitalize text-slate-900">{v}</dd>
+                            </div>
+                        ))}
+                    </dl>
+                    {openLog.error && (
+                        <div className="mt-4 rounded-xl border border-red-200 bg-red-50 p-3">
+                            <p className="mb-1 flex items-center gap-1.5 text-xs font-bold text-red-700"><XCircle size={13} /> Why it failed</p>
+                            <p className="break-words text-xs text-red-800">{openLog.error}</p>
+                        </div>
+                    )}
+                </Modal>
+            )}
+        </div>
+    )
+}

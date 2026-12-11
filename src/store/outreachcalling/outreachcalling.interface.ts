@@ -139,3 +139,145 @@ export const getEndKind = (notes?: string | null): OutreachEndKind => {
   if (/ended by script/i.test(notes)) return "script"
   return null
 }
+
+
+
+
+
+
+
+// ============================================================================
+// APPEND THIS TO THE BOTTOM OF outreachcalling.interface.ts
+// ============================================================================
+
+// ---------- Call webhook (follow-up messages after a call) ----------
+export type WebhookOutcome =
+  | "NO_ANSWER"
+  | "NO_CONVERSATION"
+  | "CONVERSATION"
+  | "INTERESTED"
+  | "CALLBACK"
+  | "NOT_INTERESTED"
+
+export type WebhookChannel = "whatsapp_baileys" | "whatsapp_meta" | "email"
+
+export interface WebhookTemplateRef {
+  id: string
+  name: string
+  status: string
+}
+
+export interface OutreachWebhookRule {
+  id?: string
+  outcome: WebhookOutcome
+  whatsappBaileysTemplateId: string | null
+  whatsappMetaTemplateId: string | null
+  emailTemplateId: string | null
+  whatsappBaileysTemplate?: WebhookTemplateRef | null
+  whatsappMetaTemplate?: WebhookTemplateRef | null
+  emailTemplate?: WebhookTemplateRef | null
+}
+
+export interface OutreachWebhookSetting {
+  id?: string
+  adminId: string
+  isEnabled: boolean
+  whatsappBaileysEnabled: boolean
+  whatsappMetaEnabled: boolean
+  emailEnabled: boolean
+  useAi: boolean
+  minDurationSec: number
+  minCallerTurns: number
+  rules: OutreachWebhookRule[]
+}
+
+export interface SaveOutreachWebhookSettingsPayload {
+  isEnabled: boolean
+  whatsappBaileysEnabled: boolean
+  whatsappMetaEnabled: boolean
+  emailEnabled: boolean
+  useAi: boolean
+  minDurationSec: number
+  minCallerTurns: number
+  rules: {
+    outcome: WebhookOutcome
+    whatsappBaileysTemplateId: string | null
+    whatsappMetaTemplateId: string | null
+    emailTemplateId: string | null
+  }[]
+}
+
+export interface OutreachWebhookLog {
+  id: string
+  adminId: string
+  callId: string
+  customerId: string | null
+  channel: WebhookChannel
+  outcome: WebhookOutcome
+  provider: string | null
+  status: "processing" | "sent" | "failed"
+  error: string | null
+  aiUsed: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+// Template shown in the pickers (from your existing templates API)
+export interface WebhookTemplate {
+  id: string
+  name: string
+  type: string // "whatsapp" | "email"
+  status: string
+  subject?: string | null
+  body?: string | null
+  // WhatsApp only: Meta review status of this template (APPROVED | PENDING | REJECTED | ... | NOT_SUBMITTED)
+  metaStatus?: string | null
+}
+
+
+
+
+
+
+// ---------- Incoming call forwarding ----------
+export interface OutreachIncomingNumber {
+  id: string
+  name: string
+  number: string // +E.164
+  isActive: boolean
+  createdAt: string
+  updatedAt: string
+}
+
+export interface CreateOutreachIncomingNumberPayload {
+  name: string
+  number: string
+  isActive?: boolean
+}
+
+export interface UpdateOutreachIncomingNumberPayload {
+  name?: string
+  number?: string
+  isActive?: boolean
+}
+
+export type OutreachIncomingOutcome =
+  | "RINGING"
+  | "ANSWERED"
+  | "NOT_ANSWERED"
+  | "REJECTED"
+  | "DROPPED"
+
+export interface OutreachIncomingCallLog {
+  id: string
+  fromNumber: string
+  callerName: string | null
+  externalCustomerId: string | null
+  forwardedToName: string | null
+  forwardedToNumber: string | null
+  outcome: OutreachIncomingOutcome
+  dialStatus: string | null
+  hangupCause: string | null
+  durationSec: number | null
+  createdAt: string
+}

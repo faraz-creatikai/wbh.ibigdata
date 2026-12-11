@@ -371,25 +371,25 @@ export default function OutreachAgentsPage() {
             </div>
           </div>
 
-           <div className="flex flex-wrap items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5">
 
-          <Link
-            href="/outreach/calling"
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)] hover:text-[var(--color-primary)] disabled:opacity-50 cursor-pointer"
-          >
-            <Phone className="h-4 w-4" />
-            Open Dialer
-          </Link>
+            <Link
+              href="/outreach/calling"
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3.5 py-2 text-sm font-medium text-slate-700 transition hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)] hover:text-[var(--color-primary)] disabled:opacity-50 cursor-pointer"
+            >
+              <Phone className="h-4 w-4" />
+              Open Dialer
+            </Link>
 
-          <Link
-            href="/outreach/calling/agents/add"
-            //type="button"
-            //onClick={openCreateModal}
-            className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-[var(--color-primary-dark)] active:bg-[var(--color-primary-darker)] cursor-pointer"
-          >
-            <Plus className="h-4 w-4" />
-            Create Voice Agent
-          </Link>
+            <Link
+              href="/outreach/calling/agents/add"
+              //type="button"
+              //onClick={openCreateModal}
+              className="inline-flex items-center gap-2 rounded-lg bg-[var(--color-primary)] px-4 py-2.5 text-sm font-medium text-white shadow-xs transition hover:bg-[var(--color-primary-dark)] active:bg-[var(--color-primary-darker)] cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              Create Voice Agent
+            </Link>
           </div>
         </div>
       </div>

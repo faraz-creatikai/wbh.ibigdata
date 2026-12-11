@@ -2,13 +2,21 @@ import { API_ROUTES } from "@/constants/ApiRoute"
 import {
   ApiResult,
   CreateOutreachAgentPayload,
+  CreateOutreachIncomingNumberPayload,
   ListOutreachCallsParams,
   OutreachCallLog,
+  OutreachIncomingCallLog,
+  OutreachIncomingNumber,
   OutreachVoice,
   OutreachVoiceAgent,
+  OutreachWebhookLog,
+  OutreachWebhookSetting,
+  SaveOutreachWebhookSettingsPayload,
   StartOutreachCallPayload,
   StartOutreachCallResponse,
   UpdateOutreachAgentPayload,
+  UpdateOutreachIncomingNumberPayload,
+  WebhookTemplate,
 } from "./outreachcalling.interface"
 
 async function request<T>(
@@ -124,3 +132,121 @@ export const getOutreachCalls = (filters?: ListOutreachCallsParams) => {
 
 export const getOutreachCallById = (id: string) =>
   request<OutreachCallLog>(API_ROUTES.OUTREACHCALLING.CALLS.BY_ID(id), "GET")
+
+
+//webhook 
+
+// ============================================================================
+// CALL WEBHOOK (follow-up messages after a call)
+// ============================================================================
+export const getOutreachWebhookSettings = () =>
+  request<OutreachWebhookSetting>(API_ROUTES.OUTREACHCALLING.WEBHOOK.SETTINGS, "GET")
+
+export const saveOutreachWebhookSettings = (
+  payload: SaveOutreachWebhookSettingsPayload
+) =>
+  request<OutreachWebhookSetting>(
+    API_ROUTES.OUTREACHCALLING.WEBHOOK.SETTINGS,
+    "PUT",
+    payload
+  )
+
+export const getOutreachWebhookLogs = (limit = 100) =>
+  request<OutreachWebhookLog[]>(
+    API_ROUTES.OUTREACHCALLING.WEBHOOK.LOGS(`limit=${limit}`),
+    "GET"
+  )
+
+// Templates for the webhook pickers: the same two lists your Templates page uses
+// (API_ROUTES.MASTERS.MAIL.GET_ALL and API_ROUTES.MASTERS.WHATSAPP.GET_ALL).
+// The backend paginates (default 10), so a high limit is added unless the route already has one.
+const withLimit = (url: string) =>
+  /[?&]limit=/.test(url) ? url : `${url}${url.includes("?") ? "&" : "?"}limit=500`
+
+const loadTemplateList = async (url: string, kind: "email" | "whatsapp"): Promise<WebhookTemplate[]> => {
+  const response = await fetch(withLimit(url), {
+    method: "GET",
+    headers: { "Content-Type": "application/json" },
+    credentials: "include",
+  })
+  if (!response.ok) throw new Error(`Could not load ${kind} templates (${response.status})`)
+  const json = await response.json().catch(() => null)
+  const rows: any[] = Array.isArray(json?.data) ? json.data : []
+  return rows.map((t) => ({
+    id: String(t._id ?? t.id),
+    name: t.name || "Untitled",
+    type: kind,
+    status: t.status || "",
+    subject: t.subject ?? null,
+    body: t.body ?? null,
+  }))
+}
+
+// Meta review status by Meta template name (same source as your Meta templates page).
+// Fails soft: if Meta is not connected, every WhatsApp template is simply "NOT_SUBMITTED".
+const loadMetaStatuses = async (): Promise<Map<string, string>> => {
+  try {
+    const response = await fetch(API_ROUTES.SOCIALMEDIA.WHATSAPP.GET_META_TEMPLATES, { credentials: "include" })
+    const json = await response.json().catch(() => null)
+    const list: any[] = Array.isArray(json?.metaTemplates) ? json.metaTemplates : []
+    return new Map(list.map((m) => [String(m.name), String(m.status)]))
+  } catch {
+    return new Map()
+  }
+}
+
+// Same rule your backend uses to turn a CRM template name into its Meta name
+const toMetaName = (name: string) => name.toLowerCase().replace(/[^a-z0-9_]/g, "_")
+
+export const getWebhookTemplates = async (): Promise<ApiResult<WebhookTemplate[]>> => {
+  try {
+    const [mail, whatsapp, metaStatuses] = await Promise.all([
+      loadTemplateList(API_ROUTES.MASTERS.MAIL.GET_ALL, "email"),
+      loadTemplateList(API_ROUTES.MASTERS.WHATSAPP.GET_ALL, "whatsapp"),
+      loadMetaStatuses(),
+    ])
+    const withMeta = whatsapp.map((t) => ({
+      ...t,
+      metaStatus: metaStatuses.get(toMetaName(t.name)) || "NOT_SUBMITTED",
+    }))
+    return { success: true, data: [...mail, ...withMeta] }
+  } catch (error: any) {
+    return { success: false, message: error?.message || "Could not load templates" }
+  }
+}
+
+
+
+
+
+
+
+
+
+// ============================================================================
+// INCOMING CALL FORWARDING
+// ============================================================================
+export const getOutreachIncomingNumbers = () =>
+  request<OutreachIncomingNumber[]>(API_ROUTES.OUTREACHCALLING.INCOMING_FORWARD.BASE, "GET")
+
+export const createOutreachIncomingNumber = (payload: CreateOutreachIncomingNumberPayload) =>
+  request<OutreachIncomingNumber>(API_ROUTES.OUTREACHCALLING.INCOMING_FORWARD.BASE, "POST", payload)
+
+export const updateOutreachIncomingNumber = (
+  id: string,
+  payload: UpdateOutreachIncomingNumberPayload
+) =>
+  request<OutreachIncomingNumber>(
+    API_ROUTES.OUTREACHCALLING.INCOMING_FORWARD.BY_ID(id),
+    "PATCH",
+    payload
+  )
+
+export const deleteOutreachIncomingNumber = (id: string) =>
+  request<undefined>(API_ROUTES.OUTREACHCALLING.INCOMING_FORWARD.BY_ID(id), "DELETE")
+
+export const getOutreachIncomingLogs = (limit = 50) =>
+  request<OutreachIncomingCallLog[]>(
+    API_ROUTES.OUTREACHCALLING.INCOMING_FORWARD.LOGS(`limit=${limit}`),
+    "GET"
+  )
