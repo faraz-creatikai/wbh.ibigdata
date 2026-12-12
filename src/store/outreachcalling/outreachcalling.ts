@@ -5,6 +5,7 @@ import {
   CreateOutreachIncomingNumberPayload,
   ListOutreachCallsParams,
   OutreachCallLog,
+  OutreachCallReportResponse,
   OutreachIncomingCallLog,
   OutreachIncomingNumber,
   OutreachVoice,

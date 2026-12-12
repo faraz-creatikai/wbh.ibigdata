@@ -608,6 +608,8 @@ export const API_ROUTES = {
       LIST: (params?: string) =>
         `${BASE_URL}/outreach-calling/calls${params ? `?${params}` : ""}`,
       BY_ID: (id: string) => `${BASE_URL}/outreach-calling/calls/${id}`,
+      REPORT: (params?: string) =>
+        `${BASE_URL}/outreach-calling/calls/report${params ? `?${params}` : ""}`,
     },
 
     WEBHOOK: {

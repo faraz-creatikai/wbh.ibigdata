@@ -281,3 +281,78 @@ export interface OutreachIncomingCallLog {
   durationSec: number | null
   createdAt: string
 }
+
+
+// =====================================================================================
+// TENANT UI: store/outreachcalling/outreachcalling.interface.ts  -  ADD at the bottom
+// =====================================================================================
+export interface OutreachCostByTool {
+    llm: number
+    tts: number
+    stt: number
+    telephony: number
+    other: number
+}
+
+// A call row from the report: the normal call log + cost split + number of transcript turns
+export type OutreachReportCall = OutreachCallLog & {
+    turnCount: number
+    costBreakdown?: { llm?: number; tts?: number; stt?: number } | null
+    telephonyCostInr?: number | null
+}
+
+export interface OutreachReportDay {
+    date: string
+    calls: number
+    answered: number
+    notAnswered: number
+    talkSeconds: number
+    billableMinutes: number
+    cost: number
+    byTool: OutreachCostByTool
+}
+
+export interface OutreachReportHour {
+    hour: number
+    label: string
+    attempts: number
+    answered: number
+    pickupRate: number
+}
+
+export interface OutreachReportCount {
+    name: string
+    count: number
+    cost: number
+}
+
+export interface OutreachCallReportResponse {
+    success: boolean
+    message?: string
+    summary: {
+        totalCalls: number
+        answered: number
+        notAnswered: number
+        inProgress: number
+        talkSeconds: number
+        billableMinutes: number
+        totalCostInr: number
+        longestCallSeconds: number
+        pickupRate: number
+        avgCallSeconds: number
+        avgCostPerAnsweredCall: number
+        costPerMinute: number
+    }
+    cost: { byTool: OutreachCostByTool; telephonyTracked: boolean }
+    daily: OutreachReportDay[]
+    hourly: OutreachReportHour[]
+    breakdowns: {
+        status: OutreachReportCount[]
+        mode: OutreachReportCount[]
+        agents: OutreachReportCount[]
+        endReasons: OutreachReportCount[]
+    }
+    calls: OutreachReportCall[]
+    pagination: { page: number; limit: number; total: number; totalPages: number; hasPrev: boolean; hasNext: boolean }
+    meta: { generatedAt: string; summaryTruncated: boolean; rowCap: number; startDate: string; endDate: string }
+}
