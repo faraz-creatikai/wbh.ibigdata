@@ -131,6 +131,55 @@ export const getOutreachCalls = (filters?: ListOutreachCallsParams) => {
   )
 }
 
+export const getOutreachCallReport = async (params?: {
+  page?: number
+  limit?: number
+  startDate?: string
+  endDate?: string
+  status?: string
+  sortOrder?: "asc" | "desc"
+  agentId?: string
+  mode?: string
+  search?: string
+}): Promise<OutreachCallReportResponse> => {
+  try {
+    const search = new URLSearchParams()
+    if (params?.page) search.set("page", String(params.page))
+    if (params?.limit) search.set("limit", String(params.limit))
+    if (params?.startDate) search.set("startDate", params.startDate)
+    if (params?.endDate) search.set("endDate", params.endDate)
+    if (params?.status) search.set("status", params.status)
+    if (params?.sortOrder) search.set("sortOrder", params.sortOrder)
+    if (params?.agentId) search.set("agentId", params.agentId)
+    if (params?.mode) search.set("mode", params.mode)
+    if (params?.search) search.set("search", params.search)
+
+    const qs = search.toString()
+    const response = await fetch(
+      API_ROUTES.OUTREACHCALLING.CALLS.REPORT(qs || undefined),
+      {
+        method: "GET",
+        headers: { "Content-Type": "application/json" },
+        credentials: "include",
+      }
+    )
+    const json = await response.json().catch(() => null)
+    if (!response.ok || !json) {
+      return {
+        success: false,
+        message: json?.message || `Failed to load call report (${response.status})`,
+      } as OutreachCallReportResponse
+    }
+    return json as OutreachCallReportResponse
+  } catch (error: any) {
+    console.error("OUTREACH CALL REPORT ERROR:", error)
+    return {
+      success: false,
+      message: error?.message || "Failed to load call report",
+    } as OutreachCallReportResponse
+  }
+}
+
 export const getOutreachCallById = (id: string) =>
   request<OutreachCallLog>(API_ROUTES.OUTREACHCALLING.CALLS.BY_ID(id), "GET")
 
