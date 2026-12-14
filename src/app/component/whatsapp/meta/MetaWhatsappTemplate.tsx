@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useState } from "react";
 import { getFilteredWhatsapp } from "@/store/masters/whatsapp/whatsapp";
 import { getFilteredCustomer } from "@/store/customer";
 import { API_ROUTES } from "@/constants/ApiRoute";
@@ -38,6 +38,15 @@ type CRMTemplate = {
     metaName: string;
 };
 
+type CustomerOption = {
+    id: string;
+    customerName: string;
+    ContactNumber?: string;
+    City?: string;
+    Campaign?: string;
+    LeadTemperature?: string;
+};
+
 type FilterKey = "APPROVED" | "PENDING" | "UNVERIFIED";
 
 type Header =
@@ -63,6 +72,16 @@ type Preview = {
     buttons: { type: string; text: string }[];
 };
 
+type TemplateDispatchResult = {
+    templateTitle: string;
+    metaName: string;
+    totalRecipients: number;
+    queuedCount: number;
+    failedCount: number;
+    errors: { phone: string; error: string }[];
+    dispatchedAt: string;
+};
+
 /* ────────────────────────────────────────────────────────────────────
 - Helpers & Config
 - ──────────────────────────────────────────────────────────────────── */
@@ -70,6 +89,7 @@ const toMetaName = (name: string) => name.toLowerCase().replace(/[^a-z0-9_]/g, "
 
 // Set to `true` for bulk multi-customer selection; `false` for single-customer selection
 const SUPPORT_BULK_SEND = true;
+const CUST_LIMIT_OPTIONS = [15, 25, 50, 100];
 
 const extractImages = (field: unknown): string[] => {
     try {
@@ -154,6 +174,7 @@ const ICON = {
     eye: "M15 12a3 3 0 11-6 0 3 3 0 016 0zM2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z",
     x: "M6 18L18 6M6 6l12 12",
     copy: "M8 16H6a2 2 0 01-2-2V6a2 2 0 012-2h8a2 2 0 012 2v2m-6 12h8a2 2 0 002-2v-8a2 2 0 00-2-2h-8a2 2 0 00-2 2v8a2 2 0 002 2z",
+    filter: "M3 4a1 1 0 011-1h16a1 1 0 011 1v2.586a1 1 0 01-.293.707l-6.414 6.414a1 1 0 00-.293.707V17l-4 4v-6.586a1 1 0 00-.293-.707L3.293 7.293A1 1 0 013 6.586V4z",
 };
 const SendIcon = ({ className = "w-4 h-4" }: { className?: string }) => (
     <svg className={className} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
@@ -327,14 +348,21 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
     // Preview modal
     const [previewItem, setPreviewItem] = useState<Preview | null>(null);
 
-    // Send modal
+    // Send modal + paginated customer selector state
     const [sendItem, setSendItem] = useState<Preview | null>(null);
-    const [customHeaderUrl, setCustomHeaderUrl] = useState("");
-    const [customers, setCustomers] = useState<any[]>([]);
-    const [custSearch, setCustSearch] = useState("");
-    const [custPage, setCustPage] = useState(0);
+    const [dispatchResult, setDispatchResult] = useState<TemplateDispatchResult | null>(null);
+    const [customers, setCustomers] = useState<CustomerOption[]>([]);
+    const [custKeyword, setCustKeyword] = useState("");
+    const [debouncedCustKeyword, setDebouncedCustKeyword] = useState("");
+    const [custCity, setCustCity] = useState("");
+    const [custCampaign, setCustCampaign] = useState("");
+    const [custLeadTemp, setCustLeadTemp] = useState("");
+    const [custContactNumber, setCustContactNumber] = useState("");
+    const [showCustFilters, setShowCustFilters] = useState(false);
+    const [custPage, setCustPage] = useState(1);
+    const [custLimit, setCustLimit] = useState(15);
     const [isLoadingCust, setIsLoadingCust] = useState(false);
-    const [hasMoreCust, setHasMoreCust] = useState(true);
+    const [hasMoreCust, setHasMoreCust] = useState(false);
     const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
     const [isSending, setIsSending] = useState(false);
     const [isVerifyingId, setIsVerifyingId] = useState<string | null>(null);
@@ -398,42 +426,76 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
         return previews.filter((p) => p.bucket === activeFilter && (!q || `${p.title} ${p.metaName} ${p.body}`.toLowerCase().includes(q)));
     }, [previews, activeFilter, search]);
 
-    /* ── Customers (send modal) ── */
-    const loadCustomers = async (page: number, keyword: string, append = false) => {
+    /* ── Customers (paginated & server-filtered) ── */
+    useEffect(() => {
+        if (!sendItem) return;
+        const timer = setTimeout(() => {
+            setDebouncedCustKeyword(custKeyword.trim());
+            setCustPage(1);
+        }, 350);
+        return () => clearTimeout(timer);
+    }, [custKeyword, sendItem]);
+
+    const fetchCustomers = useCallback(async () => {
+        if (!sendItem) return;
         setIsLoadingCust(true);
         try {
-            const limit = 50;
-            let query = `?Limit=${limit}&Skip=${page * limit}`;
-            if (keyword) query += `&Keyword=${encodeURIComponent(keyword)}`;
-            const data = await getFilteredCustomer(query);
-            if (Array.isArray(data)) {
-                setCustomers((prev) => (append ? [...prev, ...data] : data));
-                setHasMoreCust(data.length === limit);
-            }
+            const query = new URLSearchParams();
+            query.set("Limit", String(custLimit));
+            query.set("Skip", String((custPage - 1) * custLimit));
+
+            if (debouncedCustKeyword) query.set("Keyword", debouncedCustKeyword);
+            if (custCity.trim()) query.set("City", custCity.trim());
+            if (custCampaign.trim()) query.set("Campaign", custCampaign.trim());
+            if (custLeadTemp) query.set("LeadTemperature", custLeadTemp);
+            if (custContactNumber.trim()) query.set("ContactNumber", custContactNumber.trim());
+
+            const res = await getFilteredCustomer(query.toString());
+            const list: any[] = Array.isArray(res) ? res : res?.data || [];
+
+            const normalized: CustomerOption[] = list.map((c) => ({
+                id: c.id || c._id,
+                customerName: c.customerName || c.Name || "Unnamed Customer",
+                ContactNumber: c.ContactNumber || "",
+                City: c.City || "",
+                Campaign: c.Campaign || "",
+                LeadTemperature: c.LeadTemperature || "",
+            }));
+
+            setCustomers(normalized);
+            setHasMoreCust(normalized.length === custLimit);
         } catch {
             console.error("Failed to load customers");
         } finally {
             setIsLoadingCust(false);
         }
-    };
+    }, [sendItem, custPage, custLimit, debouncedCustKeyword, custCity, custCampaign, custLeadTemp, custContactNumber]);
 
     useEffect(() => {
-        if (!sendItem) return;
-        const timer = setTimeout(() => {
-            setCustPage(0);
-            loadCustomers(0, custSearch, false);
-        }, 400);
-        return () => clearTimeout(timer);
-    }, [custSearch, sendItem]);
+        fetchCustomers();
+    }, [fetchCustomers]);
 
-    const custId = (c: any): string => c.id || c._id;
-    const allLoadedSelected = SUPPORT_BULK_SEND && customers.length > 0 && customers.every((c) => selectedCustomerIds.has(custId(c)));
+    const resetCustFilters = () => {
+        setCustKeyword("");
+        setDebouncedCustKeyword("");
+        setCustCity("");
+        setCustCampaign("");
+        setCustLeadTemp("");
+        setCustContactNumber("");
+        setCustPage(1);
+    };
 
-    const toggleAllLoaded = () => {
+    const activeCustFilterCount = [custCity, custCampaign, custLeadTemp, custContactNumber].filter(
+        (v) => v.trim() !== ""
+    ).length;
+
+    const allPageSelected = SUPPORT_BULK_SEND && customers.length > 0 && customers.every((c) => selectedCustomerIds.has(c.id));
+
+    const toggleAllOnPage = () => {
         if (!SUPPORT_BULK_SEND) return;
         setSelectedCustomerIds((prev) => {
             const next = new Set(prev);
-            customers.forEach((c) => (allLoadedSelected ? next.delete(custId(c)) : next.add(custId(c))));
+            customers.forEach((c) => (allPageSelected ? next.delete(c.id) : next.add(c.id)));
             return next;
         });
     };
@@ -455,8 +517,8 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
     const openSend = (p: Preview) => {
         setPreviewItem(null);
         setSelectedCustomerIds(new Set());
-        setCustSearch("");
-        setCustomHeaderUrl("");
+        resetCustFilters();
+        setShowCustFilters(false);
         setSendItem(p);
     };
 
@@ -486,9 +548,19 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
             });
             const data = await res.json();
             if (data.success) {
-                const count = typeof data.sentCount === "number" ? data.sentCount : recipientIds.length;
-                notify("success", `Sent “${sendItem.title}” to ${count} recipient${count === 1 ? "" : "s"}.`);
+                const queuedCount = typeof data.sentCount === "number" ? data.sentCount : recipientIds.length;
+                const failedCount = typeof data.failedCount === "number" ? data.failedCount : 0;
+                const currentTemplate = sendItem;
                 setSendItem(null);
+                setDispatchResult({
+                    templateTitle: currentTemplate.title,
+                    metaName: currentTemplate.metaName,
+                    totalRecipients: recipientIds.length,
+                    queuedCount,
+                    failedCount,
+                    errors: Array.isArray(data.errors) ? data.errors : [],
+                    dispatchedAt: new Date().toLocaleTimeString("en-IN", { hour: "2-digit", minute: "2-digit" }),
+                });
             } else {
                 notify("error", data.message || "Could not send the template.");
             }
@@ -530,7 +602,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
             return (
                 <button
                     onClick={() => openSend(p)}
-                    className={`${base} flex items-center justify-center gap-2 bg-[#128C7E] text-white hover:bg-[#0F7A6E]`}
+                    className={`${base} flex items-center justify-center gap-2 bg-[#128C7E] text-white hover:bg-[#0F7A6E] cursor-pointer`}
                 >
                     <SendIcon /> {SUPPORT_BULK_SEND ? "Send template" : "Send to customer"}
                 </button>
@@ -546,7 +618,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
         if (p.source === "crm" && p.crmId) {
             const busy = isVerifyingId === p.crmId;
             return (
-                <button onClick={() => handleVerify(p.crmId!)} disabled={busy} className={`${base} bg-gray-900 text-white hover:bg-black disabled:opacity-50`}>
+                <button onClick={() => handleVerify(p.crmId!)} disabled={busy} className={`${base} bg-gray-900 text-white hover:bg-black disabled:opacity-50 cursor-pointer`}>
                     {busy ? "Submitting…" : p.rawStatus === "REJECTED" ? "Resubmit for review" : "Submit for review"}
                 </button>
             );
@@ -586,7 +658,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                         onClick={loadData}
                         disabled={loading}
                         title="Refresh statuses from Meta"
-                        className="rounded-xl border border-gray-200 bg-white p-2.5 text-gray-500 shadow-sm transition hover:text-gray-900 disabled:opacity-60"
+                        className="rounded-xl border border-gray-200 bg-white p-2.5 text-gray-500 shadow-sm transition hover:text-gray-900 disabled:opacity-60 cursor-pointer"
                     >
                         <Svg d={ICON.refresh} className={`h-5 w-5 ${loading ? "animate-spin" : ""}`} />
                     </button>
@@ -601,7 +673,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                         <button
                             key={t.key}
                             onClick={() => setActiveFilter(t.key)}
-                            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition ${on ? `${t.active} border-transparent shadow-sm` : "border-gray-200 bg-white text-gray-600 hover:border-gray-300"
+                            className={`flex items-center gap-2 rounded-full border px-4 py-2 text-sm font-semibold transition cursor-pointer ${on ? `${t.active} border-transparent shadow-sm` : "border-gray-200 bg-white text-gray-600 hover:border-gray-300"
                                 }`}
                         >
                             {t.label}
@@ -662,7 +734,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                                     <button
                                         onClick={() => setPreviewItem(p)}
                                         title="Preview"
-                                        className="rounded-xl border border-gray-200 p-2.5 text-gray-500 transition hover:bg-gray-50 hover:text-gray-900"
+                                        className="rounded-xl border border-gray-200 p-2.5 text-gray-500 transition hover:bg-gray-50 hover:text-gray-900 cursor-pointer"
                                     >
                                         <Svg d={ICON.eye} className="h-[18px] w-[18px]" />
                                     </button>
@@ -682,7 +754,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                                 <h3 className="truncate text-base font-bold text-gray-900">{previewItem.title}</h3>
                                 <div className="mt-1.5"><StatusBadge status={previewItem.rawStatus} /></div>
                             </div>
-                            <button onClick={() => setPreviewItem(null)} className="rounded-full p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-800" aria-label="Close">
+                            <button onClick={() => setPreviewItem(null)} className="rounded-full p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer" aria-label="Close">
                                 <Svg d={ICON.x} className="h-5 w-5" />
                             </button>
                         </div>
@@ -706,11 +778,11 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                             </dl>
                         </div>
                         <div className="flex justify-end gap-2 border-t border-gray-100 px-5 py-3">
-                            <button onClick={() => setPreviewItem(null)} className="rounded-xl bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-600 transition hover:bg-gray-200">
+                            <button onClick={() => setPreviewItem(null)} className="rounded-xl bg-gray-100 px-4 py-2 text-sm font-semibold text-gray-600 transition hover:bg-gray-200 cursor-pointer">
                                 Close
                             </button>
                             {previewItem.bucket === "APPROVED" && (
-                                <button onClick={() => openSend(previewItem)} className="flex items-center gap-2 rounded-xl bg-[#128C7E] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#0F7A6E]">
+                                <button onClick={() => openSend(previewItem)} className="flex items-center gap-2 rounded-xl bg-[#128C7E] px-4 py-2 text-sm font-semibold text-white transition hover:bg-[#0F7A6E] cursor-pointer">
                                     <SendIcon /> {SUPPORT_BULK_SEND ? "Send template" : "Send to customer"}
                                 </button>
                             )}
@@ -730,7 +802,7 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                                 </h2>
                                 <p className="truncate text-xs text-gray-500">{sendItem.title}</p>
                             </div>
-                            <button onClick={() => setSendItem(null)} className="rounded-full p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-800" aria-label="Close">
+                            <button onClick={() => setSendItem(null)} className="rounded-full p-1.5 text-gray-400 transition hover:bg-gray-100 hover:text-gray-800 cursor-pointer" aria-label="Close">
                                 <Svg d={ICON.x} className="h-5 w-5" />
                             </button>
                         </div>
@@ -756,12 +828,12 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                                     {SUPPORT_BULK_SEND && (
                                         <div className="flex items-center gap-3 text-xs font-semibold">
                                             {customers.length > 0 && (
-                                                <button onClick={toggleAllLoaded} className="text-[#128C7E] hover:underline">
-                                                    {allLoadedSelected ? "Deselect loaded" : "Select loaded"}
+                                                <button type="button" onClick={toggleAllOnPage} className="text-[#128C7E] hover:underline cursor-pointer">
+                                                    {allPageSelected ? "Deselect page" : "Select page"}
                                                 </button>
                                             )}
                                             {selectedCustomerIds.size > 0 && (
-                                                <button onClick={() => setSelectedCustomerIds(new Set())} className="text-gray-500 hover:text-gray-800">
+                                                <button type="button" onClick={() => setSelectedCustomerIds(new Set())} className="text-gray-500 hover:text-gray-800 cursor-pointer">
                                                     Clear
                                                 </button>
                                             )}
@@ -769,88 +841,330 @@ export default function MetaWhatsAppTemplates({ adminId }: { adminId: string }) 
                                     )}
                                 </div>
 
-                                <div className="relative">
-                                    <Svg d={ICON.search} className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
-                                    <input
-                                        value={custSearch}
-                                        onChange={(e) => setCustSearch(e.target.value)}
-                                        placeholder="Search by name or phone"
-                                        className="w-full rounded-xl border border-gray-200 bg-white py-2.5 pl-9 pr-3 text-sm outline-none transition focus:border-[#25D366] focus:ring-2 focus:ring-[#25D366]/20"
-                                    />
-                                </div>
+                                {/* Search & Filter Bar */}
+                                <div className="space-y-2.5 rounded-t-xl border border-gray-200 bg-gray-50/70 p-3">
+                                    <div className="flex flex-col gap-2 sm:flex-row">
+                                        <div className="relative flex-1">
+                                            <Svg d={ICON.search} className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-gray-400" />
+                                            <input
+                                                type="text"
+                                                value={custKeyword}
+                                                onChange={(e) => setCustKeyword(e.target.value)}
+                                                placeholder="Search by name, location, keyword..."
+                                                className="w-full rounded-lg border border-gray-300 bg-white py-2 pl-9 pr-3 text-sm outline-none transition focus:border-[#25D366] focus:ring-2 focus:ring-[#25D366]/20"
+                                            />
+                                        </div>
+                                        <button
+                                            type="button"
+                                            onClick={() => setShowCustFilters((prev) => !prev)}
+                                            className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3.5 py-2 text-sm font-medium transition cursor-pointer ${
+                                                showCustFilters || activeCustFilterCount > 0
+                                                    ? "border-[#128C7E] bg-emerald-50 text-[#128C7E]"
+                                                    : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
+                                            }`}
+                                        >
+                                            <Svg d={ICON.filter} className="h-4 w-4" />
+                                            Filters
+                                            {activeCustFilterCount > 0 && (
+                                                <span className="rounded-full bg-[#128C7E] px-1.5 py-0.2 text-xs text-white">
+                                                    {activeCustFilterCount}
+                                                </span>
+                                            )}
+                                        </button>
+                                    </div>
 
-                                <div className="mt-3 h-[340px] overflow-y-auto rounded-xl border border-gray-200 bg-white p-1.5 md:h-auto md:min-h-0 md:flex-1">
-                                    {isLoadingCust && customers.length === 0 ? (
-                                        <p className="p-6 text-center text-sm text-gray-400">Loading customers…</p>
-                                    ) : customers.length === 0 ? (
-                                        <p className="p-6 text-center text-sm text-gray-500">No customers match this search.</p>
-                                    ) : (
-                                        <>
-                                            {customers.map((c) => {
-                                                const id = custId(c);
-                                                const name = c.customerName || c.Name || "Unknown";
-                                                const checked = selectedCustomerIds.has(id);
-                                                return (
-                                                    <label key={id} className={`flex cursor-pointer items-center gap-3 rounded-lg px-2.5 py-2 transition ${checked ? "bg-emerald-50" : "hover:bg-gray-50"}`}>
-                                                        {SUPPORT_BULK_SEND ? (
-                                                            <input
-                                                                type="checkbox"
-                                                                checked={checked}
-                                                                onChange={(e) => toggleCustomerSelection(id, e.target.checked)}
-                                                                className="h-4 w-4 cursor-pointer rounded border-gray-300 text-[#25D366] focus:ring-[#25D366] focus:ring-offset-0"
-                                                            />
-                                                        ) : (
-                                                            <input
-                                                                type="radio"
-                                                                name="singleCustomerSelect"
-                                                                checked={checked}
-                                                                onChange={() => toggleCustomerSelection(id, true)}
-                                                                className="h-4 w-4 cursor-pointer border-gray-300 text-[#128C7E] focus:ring-[#128C7E]"
-                                                            />
-                                                        )}
-                                                        <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-xs font-bold uppercase text-gray-600">
-                                                            {name.charAt(0)}
-                                                        </span>
-                                                        <span className="min-w-0 flex-1">
-                                                            <span className="block truncate text-sm font-semibold text-gray-900">{name}</span>
-                                                            <span className="block text-xs text-gray-500">{c.ContactNumber}</span>
-                                                        </span>
-                                                    </label>
-                                                );
-                                            })}
-                                            {hasMoreCust && (
+                                    {showCustFilters && (
+                                        <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                                            <input
+                                                type="text"
+                                                value={custContactNumber}
+                                                onChange={(e) => {
+                                                    setCustContactNumber(e.target.value);
+                                                    setCustPage(1);
+                                                }}
+                                                placeholder="Phone / Contact Number"
+                                                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#25D366]"
+                                            />
+                                            <input
+                                                type="text"
+                                                value={custCity}
+                                                onChange={(e) => {
+                                                    setCustCity(e.target.value);
+                                                    setCustPage(1);
+                                                }}
+                                                placeholder="City"
+                                                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#25D366]"
+                                            />
+                                            <input
+                                                type="text"
+                                                value={custCampaign}
+                                                onChange={(e) => {
+                                                    setCustCampaign(e.target.value);
+                                                    setCustPage(1);
+                                                }}
+                                                placeholder="Campaign"
+                                                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#25D366]"
+                                            />
+                                            <select
+                                                value={custLeadTemp}
+                                                onChange={(e) => {
+                                                    setCustLeadTemp(e.target.value);
+                                                    setCustPage(1);
+                                                }}
+                                                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-sm outline-none focus:border-[#25D366]"
+                                            >
+                                                <option value="">All Lead Temperatures</option>
+                                                <option value="hot">Hot</option>
+                                                <option value="warm">Warm</option>
+                                                <option value="cold">Cold</option>
+                                            </select>
+
+                                            {activeCustFilterCount > 0 && (
                                                 <button
-                                                    onClick={() => {
-                                                        const next = custPage + 1;
-                                                        setCustPage(next);
-                                                        loadCustomers(next, custSearch, true);
-                                                    }}
-                                                    disabled={isLoadingCust}
-                                                    className="mt-1 w-full rounded-lg bg-gray-50 py-2 text-xs font-semibold text-gray-600 transition hover:bg-gray-100"
+                                                    type="button"
+                                                    onClick={resetCustFilters}
+                                                    className="text-left text-xs font-medium text-[#128C7E] hover:underline sm:col-span-2 cursor-pointer"
                                                 >
-                                                    {isLoadingCust ? "Loading…" : "Load more"}
+                                                    Reset all filters
                                                 </button>
                                             )}
-                                        </>
+                                        </div>
                                     )}
+                                </div>
+
+                                {/* Paginated Customer List */}
+                                <div className="h-[320px] overflow-y-auto border-x border-gray-200 bg-white p-2 md:h-auto md:min-h-0 md:flex-1">
+                                    {isLoadingCust ? (
+                                        <div className="space-y-2 p-1">
+                                            {Array.from({ length: 5 }).map((_, i) => (
+                                                <div key={i} className="h-12 animate-pulse rounded-lg bg-gray-100" />
+                                            ))}
+                                        </div>
+                                    ) : customers.length === 0 ? (
+                                        <div className="flex flex-col items-center justify-center py-12 text-center">
+                                            <p className="text-sm font-medium text-gray-700">No customers found</p>
+                                            <p className="mt-1 text-xs text-gray-500">Try adjusting your search keyword or filters.</p>
+                                        </div>
+                                    ) : (
+                                        <ul className="space-y-1">
+                                            {customers.map((c) => {
+                                                const checked = selectedCustomerIds.has(c.id);
+                                                return (
+                                                    <li key={c.id}>
+                                                        <label
+                                                            className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${
+                                                                checked
+                                                                    ? "border-[#128C7E] bg-emerald-50"
+                                                                    : "border-gray-100 bg-white hover:border-gray-200 hover:bg-gray-50"
+                                                            }`}
+                                                        >
+                                                            <div className="flex min-w-0 items-center gap-3">
+                                                                {SUPPORT_BULK_SEND ? (
+                                                                    <input
+                                                                        type="checkbox"
+                                                                        checked={checked}
+                                                                        onChange={(e) => toggleCustomerSelection(c.id, e.target.checked)}
+                                                                        className="h-4 w-4 cursor-pointer rounded border-gray-300 text-[#25D366] focus:ring-[#25D366] focus:ring-offset-0"
+                                                                    />
+                                                                ) : (
+                                                                    <input
+                                                                        type="radio"
+                                                                        name="singleCustomerSelect"
+                                                                        checked={checked}
+                                                                        onChange={() => toggleCustomerSelection(c.id, true)}
+                                                                        className="h-4 w-4 cursor-pointer border-gray-300 text-[#128C7E] focus:ring-[#128C7E]"
+                                                                    />
+                                                                )}
+                                                                <span className="flex h-8 w-8 shrink-0 items-center justify-center rounded-full bg-gray-100 text-xs font-bold uppercase text-gray-600">
+                                                                    {c.customerName.charAt(0)}
+                                                                </span>
+                                                                <div className="min-w-0">
+                                                                    <p className="truncate text-sm font-semibold text-gray-900">{c.customerName}</p>
+                                                                    <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-gray-500">
+                                                                        {c.ContactNumber && c.ContactNumber !== "Forbidden" && <span>{c.ContactNumber}</span>}
+                                                                        {c.City && <span>• {c.City}</span>}
+                                                                        {c.Campaign && <span>• {c.Campaign}</span>}
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+
+                                                            {c.LeadTemperature && (
+                                                                <span
+                                                                    className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium capitalize ${
+                                                                        c.LeadTemperature.toLowerCase() === "hot"
+                                                                            ? "bg-red-50 text-red-700"
+                                                                            : c.LeadTemperature.toLowerCase() === "warm"
+                                                                                ? "bg-amber-50 text-amber-700"
+                                                                                : "bg-sky-50 text-sky-700"
+                                                                    }`}
+                                                                >
+                                                                    {c.LeadTemperature}
+                                                                </span>
+                                                            )}
+                                                        </label>
+                                                    </li>
+                                                );
+                                            })}
+                                        </ul>
+                                    )}
+                                </div>
+
+                                {/* Pagination Footer */}
+                                <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border border-gray-200 bg-gray-50 px-4 py-2.5">
+                                    <div className="flex items-center gap-3">
+                                        <span className="text-xs font-medium text-gray-500">Page {custPage}</span>
+                                        <div className="flex items-center gap-1.5">
+                                            <label className="text-xs text-gray-500">Per page:</label>
+                                            <select
+                                                value={custLimit}
+                                                disabled={isLoadingCust}
+                                                onChange={(e) => {
+                                                    setCustLimit(Number(e.target.value));
+                                                    setCustPage(1);
+                                                }}
+                                                className="rounded-md border border-gray-300 bg-white px-2 py-1 text-xs font-medium text-gray-700 outline-none focus:border-[#25D366] disabled:opacity-50"
+                                            >
+                                                {CUST_LIMIT_OPTIONS.map((opt) => (
+                                                    <option key={opt} value={opt}>
+                                                        {opt}
+                                                    </option>
+                                                ))}
+                                            </select>
+                                        </div>
+                                    </div>
+                                    <div className="flex items-center gap-2">
+                                        <button
+                                            type="button"
+                                            disabled={custPage === 1 || isLoadingCust}
+                                            onClick={() => setCustPage((p) => Math.max(1, p - 1))}
+                                            className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                                        >
+                                            Previous
+                                        </button>
+                                        <button
+                                            type="button"
+                                            disabled={!hasMoreCust || isLoadingCust}
+                                            onClick={() => setCustPage((p) => p + 1)}
+                                            className="rounded-lg bg-[#128C7E] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#0F7A6E] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                                        >
+                                            Next
+                                        </button>
+                                    </div>
                                 </div>
                             </div>
                         </div>
 
                         <div className="flex justify-end gap-3 border-t border-gray-100 px-5 py-4">
-                            <button onClick={() => setSendItem(null)} className="rounded-xl bg-gray-100 px-5 py-2.5 text-sm font-semibold text-gray-600 transition hover:bg-gray-200">
+                            <button onClick={() => setSendItem(null)} className="rounded-xl bg-gray-100 px-5 py-2.5 text-sm font-semibold text-gray-600 transition hover:bg-gray-200 cursor-pointer">
                                 Cancel
                             </button>
                             <button
                                 onClick={handleSendTemplate}
                                 disabled={isSending || selectedCustomerIds.size === 0}
-                                className="rounded-xl bg-[#128C7E] px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0F7A6E] disabled:opacity-50"
+                                className="rounded-xl bg-[#128C7E] px-6 py-2.5 text-sm font-semibold text-white shadow-sm transition hover:bg-[#0F7A6E] disabled:opacity-50 cursor-pointer"
                             >
                                 {isSending
                                     ? "Sending…"
                                     : SUPPORT_BULK_SEND
                                         ? `Send to ${selectedCustomerIds.size} recipient${selectedCustomerIds.size === 1 ? "" : "s"}`
                                         : "Send template"}
+                            </button>
+                        </div>
+                    </div>
+                </div>
+            )}
+
+            {/* Template Dispatch Success Dialog */}
+            {dispatchResult && (
+                <div
+                    className="fixed inset-0 z-[75] flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm"
+                    onClick={() => setDispatchResult(null)}
+                >
+                    <div
+                        className="w-full max-w-lg overflow-hidden rounded-2xl bg-white shadow-2xl"
+                        onClick={(e) => e.stopPropagation()}
+                    >
+                        {/* Top Banner */}
+                        <div className="bg-gradient-to-r from-[#128C7E] to-[#25D366] px-6 py-5 text-white">
+                            <div className="flex items-center gap-3">
+                                <span className="flex h-11 w-11 shrink-0 items-center justify-center rounded-full bg-white/20 ring-4 ring-white/15">
+                                    <svg className="h-6 w-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.5}>
+                                        <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                    </svg>
+                                </span>
+                                <div className="min-w-0">
+                                    <h3 className="text-lg font-bold">Template Submitted to Meta</h3>
+                                    <p className="truncate text-xs text-white/90">
+                                        {dispatchResult.templateTitle} · {dispatchResult.dispatchedAt}
+                                    </p>
+                                </div>
+                            </div>
+                        </div>
+
+                        <div className="p-6 space-y-5">
+                            {/* Summary Metrics */}
+                            <div className="grid grid-cols-3 gap-3">
+                                <div className="rounded-xl border border-gray-200 bg-gray-50 p-3.5 text-center">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-gray-500">Recipients</p>
+                                    <p className="mt-1 text-2xl font-black text-gray-900">{dispatchResult.totalRecipients}</p>
+                                </div>
+                                <div className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-3.5 text-center">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-emerald-700">Queued</p>
+                                    <p className="mt-1 text-2xl font-black text-emerald-700">{dispatchResult.queuedCount}</p>
+                                </div>
+                                <div className="rounded-xl border border-red-100 bg-red-50/60 p-3.5 text-center">
+                                    <p className="text-[11px] font-bold uppercase tracking-wider text-red-600">Failed</p>
+                                    <p className="mt-1 text-2xl font-black text-red-600">{dispatchResult.failedCount}</p>
+                                </div>
+                            </div>
+
+                            {/* Template Identifier */}
+                            <div className="flex items-center justify-between rounded-xl border border-gray-100 bg-gray-50/70 px-4 py-2.5 text-xs">
+                                <span className="font-medium text-gray-500">Meta template name</span>
+                                <span className="font-mono font-semibold text-gray-800">{dispatchResult.metaName}</span>
+                            </div>
+
+                            {/* Optional Partial Errors List */}
+                            {dispatchResult.errors.length > 0 && (
+                                <div className="max-h-28 overflow-y-auto rounded-xl border border-red-200 bg-red-50/60 p-3 text-xs text-red-800 space-y-1">
+                                    <p className="font-bold text-red-900">Some recipients failed:</p>
+                                    {dispatchResult.errors.map((e, idx) => (
+                                        <p key={idx} className="truncate">
+                                            <span className="font-mono font-semibold">{e.phone}</span>: {e.error}
+                                        </p>
+                                    ))}
+                                </div>
+                            )}
+
+                            {/* Highlighted Meta Delivery Pending Alert */}
+                            <div className="rounded-xl border-2 border-amber-300 bg-amber-50 p-4">
+                                <div className="flex items-start gap-3">
+                                    <span className="mt-0.5 flex h-6 w-6 shrink-0 items-center justify-center rounded-full bg-amber-400/30 text-amber-800">
+                                        <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M12 8v4l3 3m6-3a9 9 0 11-18 0 9 9 0 0118 0z" />
+                                        </svg>
+                                    </span>
+                                    <div className="text-xs leading-relaxed text-amber-950">
+                                        <p className="font-bold text-amber-900">Delivery is being processed by Meta</p>
+                                        <p className="mt-1 text-amber-900/90">
+                                            Your template has been accepted and queued by WhatsApp Cloud API. Actual delivery to customer phones takes <b>10–60 seconds</b> depending on Meta&apos;s routing.
+                                        </p>
+                                        <p className="mt-1 text-amber-900/90">
+                                            Delivery and read ticks will update automatically in your Overview and Inbox once Meta sends webhook confirmations.
+                                        </p>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+
+                        {/* Actions */}
+                        <div className="flex items-center justify-end border-t border-gray-100 bg-gray-50/70 px-6 py-4">
+                            <button
+                                type="button"
+                                onClick={() => setDispatchResult(null)}
+                                className="rounded-xl bg-[#128C7E] px-6 py-2 text-sm font-semibold text-white shadow-xs hover:bg-[#0F7A6E] cursor-pointer"
+                            >
+                                Got it
                             </button>
                         </div>
                     </div>

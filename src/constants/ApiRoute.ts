@@ -250,8 +250,9 @@ export const API_ROUTES = {
       META_INBOX_SUMMARY: `${BASE_URL}/social-auth/meta-inbox/summary`,
       META_INBOX_OPENCHAT: (key: string) => `${BASE_URL}/social-auth/meta-inbox/chat/${key}`,
       META_SEND_MESSAGE: `${BASE_URL}/social-auth/send-meta-message`,
-      META_SEND_TEMPLATE: `${BASE_URL}/social-auth/send-meta-template`
-
+      META_SEND_TEMPLATE: `${BASE_URL}/social-auth/send-meta-template`,
+      META_OVERVIEW_STATS: `${BASE_URL}/social-auth/meta-overview-stats`,
+      META_CAMPAIGN_INSIGHTS: (campaignId: string) => `${BASE_URL}/social-auth/meta-campaigns/${campaignId}/insights`,
 
     },
     AUTOSOCIALAGENT: {
