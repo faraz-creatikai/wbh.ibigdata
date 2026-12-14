@@ -998,6 +998,7 @@ export default function Customer() {
   };
 
 
+  // Update handleDelete (around line 552) to also refresh Today's list if open:
   const handleDelete = async (data: DeleteDialogDataInterface | null) => {
     if (!data) return;
     const response = await deleteCustomer(data.id);
@@ -1005,6 +1006,9 @@ export default function Customer() {
       toast.success(`Customer deleted successfully`);
       setIsDeleteDialogOpen(false);
       setDialogData(null);
+      if (isTodayDialogOpen) {
+        await fetchTodayCustomer();
+      }
       if (isFilteredTrigger) {
         await refreshCustomersWithLastFilters();
         return;
@@ -1013,6 +1017,8 @@ export default function Customer() {
       await getCustomers();
     }
   };
+
+
 
   const handleFavourite = async (data: DeleteDialogDataInterface | null) => {
     if (!data) return;
@@ -1460,24 +1466,33 @@ export default function Customer() {
   };
 
 
+  // Update handleDeleteAll (around line 807) so it NEVER sends an empty array:
   const handleDeleteAll = async () => {
-    if (customerData.length === 0) return;
-    const payload = {
-      customerIds: [...selectedCustomers]
+    const validIds = [...new Set(selectedCustomers.filter(Boolean))];
+    if (validIds.length === 0) {
+      toast.error("Please select at least one customer to delete");
+      setIsDeleteAllDialogOpen(false);
+      return;
     }
+
+    const payload = {
+      customerIds: validIds,
+    };
+
     const response = await deleteAllCustomer(payload);
     if (response) {
-      toast.success(`All contacts deleted`);
+      toast.success(`${validIds.length} customer(s) deleted`);
       setIsDeleteAllDialogOpen(false);
       setDeleteAllDialogData(null);
       setSelectedCustomers([]);
+      if (isTodayDialogOpen) {
+        await fetchTodayCustomer();
+      }
       if (isFilteredTrigger) {
         await refreshCustomersWithLastFilters();
         return;
       }
       getCustomers();
-
-
     }
   };
 

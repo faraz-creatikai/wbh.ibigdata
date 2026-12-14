@@ -1,5 +1,5 @@
 'use client';
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import PopupMenu from './PopupMenu';
 import { customerGetDataInterface } from '@/store/customer.interface';
 import { IoMdClose } from 'react-icons/io';
@@ -28,8 +28,17 @@ const TodayCustomerDialog = ({
     isLoading = false,
 }: TodayCustomerDialogProps) => {
     const [viewMode, setViewMode] = useState<'table' | 'grid'>('table');
-
     const [selectedCustomers, setSelectedCustomers] = useState<string[]>([]);
+
+    useEffect(() => {
+        if (!isOpen) {
+            setSelectedCustomers([]);
+            return;
+        }
+        const validIds = new Set(data.map((c) => c._id));
+        setSelectedCustomers((prev) => prev.filter((id) => validIds.has(id)));
+    }, [data, isOpen]);
+
     const toggleSelect = (id: string) => {
         setSelectedCustomers((prev) =>
             prev.includes(id)
@@ -39,7 +48,7 @@ const TodayCustomerDialog = ({
     };
 
     const handleSelectAll = () => {
-        if (selectedCustomers.length === data.length) {
+        if (data.length > 0 && selectedCustomers.length === data.length) {
             setSelectedCustomers([]);
         } else {
             setSelectedCustomers(data.map((c) => c._id));
@@ -54,7 +63,7 @@ const TodayCustomerDialog = ({
     const uniqueCustomerCount = new Set(
         data
             .map((c) => c.ContactNumber)
-            .filter(Boolean) // remove null/undefined
+            .filter(Boolean)
     ).size;
 
     const duplicateCustomerCount = data.length - uniqueCustomerCount;
@@ -146,6 +155,7 @@ const TodayCustomerDialog = ({
                     {/* view toggle pill */}
                     <div className="flex bg-[#f1f2f6] dark:bg-white/6 rounded-[9px] p-[3px] gap-[2px]">
                         <button
+                            type="button"
                             onClick={() => setViewMode('table')}
                             title="Table view"
                             className={[
@@ -158,6 +168,7 @@ const TodayCustomerDialog = ({
                             <BsListUl size={13} />
                         </button>
                         <button
+                            type="button"
                             onClick={() => setViewMode('grid')}
                             title="Grid view"
                             className={[
@@ -170,31 +181,31 @@ const TodayCustomerDialog = ({
                             <BsGridFill size={12} />
                         </button>
                     </div>
-                    <div className=' flex justify-center items-center gap-2'>
-                        <label htmlFor='selectall'
 
+                    <div className="flex justify-center items-center gap-2">
+                        <button
+                            type="button"
+                            onClick={handleSelectAll}
                             className="flex items-center gap-[7px] px-4 py-2 rounded-[9px] bg-[var(--color-primary-lighter)] dark:[var(--color-primary-darker)] border border-[var(--color-primary-light)] dark:border-red-600/20 text-[var(--color-primary)] text-[13px] font-semibold cursor-pointer transition-all duration-200 hover:bg-[var(--color-primary-light)] hover:shadow-[0_3px_10px_rgba(220,38,38,0.18)] hover:-translate-y-px active:scale-[0.97]"
                         >
-
                             <IoCheckboxOutline size={16} />
                             Select {selectedCustomers.length > 0 ? selectedCustomers.length : 'All'}
-                        </label>
+                        </button>
+
                         {/* delete all */}
                         {onDeleteAll && data.length > 0 && (
                             <button
+                                type="button"
                                 onClick={() => {
-                                    /*  if (selectedCustomers.length === 0) return; */
+                                    const idsToDelete =
+                                        selectedCustomers.length > 0
+                                            ? selectedCustomers
+                                            : data.map((c) => c._id);
 
+                                    if (idsToDelete.length === 0) return;
 
-
-                                    if (data.length > 0) {
-                                        if (selectedCustomers.length < 1) {
-                                            const firstPageIds = data.map((c) => c._id);
-                                            setSelectedCustomers(firstPageIds);
-                                        }
-
-                                        onDeleteAll?.(selectedCustomers);
-                                    }
+                                    setSelectedCustomers(idsToDelete);
+                                    onDeleteAll(idsToDelete);
                                 }}
                                 className="flex items-center gap-[7px] px-4 py-2 rounded-[9px] bg-[#fef2f2] dark:bg-red-600/10 border border-[#fecaca] dark:border-red-600/20 text-[#dc2626] text-[13px] font-semibold cursor-pointer transition-all duration-200 hover:bg-[#fee2e2] hover:shadow-[0_3px_10px_rgba(220,38,38,0.18)] hover:-translate-y-px active:scale-[0.97]"
                             >
@@ -235,10 +246,9 @@ const TodayCustomerDialog = ({
                                         <th className="px-[10px]">
                                             <input
                                                 type="checkbox"
-                                                id='selectall'
-                                                checked={selectedCustomers.length === data.length}
+                                                checked={data.length > 0 && selectedCustomers.length === data.length}
                                                 onChange={handleSelectAll}
-                                                className=' hidden'
+                                                className="cursor-pointer"
                                             />
                                         </th>
                                         {['#', 'Name', 'Campaign', 'Type', 'SubType', 'Location', 'City', 'Contact', 'Date', 'Description'].map((col) => (
@@ -249,28 +259,29 @@ const TodayCustomerDialog = ({
                                                 {col}
                                             </th>
                                         ))}
-                                        {onDelete && (
+                                        {(onEdit || onDelete) && (
                                             <th className="px-[15px] py-[11px] text-left text-[10px] font-bold tracking-[0.09em] uppercase text-[var(--color-primary,#4f46e5)] border-b-[1.5px] border-[color-mix(in_srgb,var(--color-primary,#4f46e5)_20%,white)] dark:border-[color-mix(in_srgb,var(--color-primary,#4f46e5)_30%,transparent)] whitespace-nowrap sticky right-0 bg-[color-mix(in_srgb,var(--color-primary,#4f46e5)_8%,white)] dark:bg-[color-mix(in_srgb,var(--color-primary,#4f46e5)_18%,var(--color-childbgdark,#161922))]">
                                                 Action
                                             </th>
                                         )}
-                                        
                                     </tr>
                                 </thead>
                                 <tbody>
                                     {data.map((item, i) => (
                                         <tr
                                             key={item._id}
-                                            className={`transition-colors duration-[120ms] group
-  ${selectedCustomers.includes(item._id)
+                                            className={`transition-colors duration-[120ms] group ${
+                                                selectedCustomers.includes(item._id)
                                                     ? 'bg-blue-50 dark:bg-blue-900/20'
-                                                    : 'hover:bg-[color-mix(in_srgb,var(--color-primary,#4f46e5)_5%,white)] dark:hover:bg-[color-mix(in_srgb,var(--color-primary,#4f46e5)_12%,var(--color-childbgdark,#161922))]'}
-`}   >
+                                                    : 'hover:bg-[color-mix(in_srgb,var(--color-primary,#4f46e5)_5%,white)] dark:hover:bg-[color-mix(in_srgb,var(--color-primary,#4f46e5)_12%,var(--color-childbgdark,#161922))]'
+                                            }`}
+                                        >
                                             <td className="px-[10px]">
                                                 <input
                                                     type="checkbox"
                                                     checked={selectedCustomers.includes(item._id)}
                                                     onChange={() => toggleSelect(item._id)}
+                                                    className="cursor-pointer"
                                                 />
                                             </td>
                                             {/* S.No */}
@@ -310,39 +321,33 @@ const TodayCustomerDialog = ({
                                                 <span className="line-clamp-2">{item.Description || '—'}</span>
                                             </td>
                                             {/* Action */}
-                                            <td className=' flex flex-wrap justify-center items-center '>
-                                               {
-                                                onEdit && (
-                                                    <div className="px-[15px] py-3 border-b border-black/5 dark:border-white/5 align-middle sticky right-0    ">
-                                                    <div className="flex justify-center">
-                                                        <button
-
-                                                            onClick={() => onEdit(item)}
-                                                            title="Edit"
-                                                            className="w-[30px] h-[30px] rounded-[7px] flex items-center justify-center bg-[#f2fefb] dark:bg-cyan-600/8 border border-[#cafbfe] dark:border-cyan-600/18 text-[#26dcdc] cursor-pointer transition-all duration-[180ms] hover:bg-[#e2f6fe] hover:scale-[1.12] hover:shadow-[0_2px_8px_rgba(220,38,38,0.22)] active:scale-[0.94]"
-                                                        >
-                                                            <MdEdit size={14} />
-                                                        </button>
+                                            <td className="flex flex-wrap justify-center items-center">
+                                                {onEdit && (
+                                                    <div className="px-[15px] py-3 border-b border-black/5 dark:border-white/5 align-middle sticky right-0">
+                                                        <div className="flex justify-center">
+                                                            <button
+                                                                onClick={() => onEdit(item)}
+                                                                title="Edit"
+                                                                className="w-[30px] h-[30px] rounded-[7px] flex items-center justify-center bg-[#f2fefb] dark:bg-cyan-600/8 border border-[#cafbfe] dark:border-cyan-600/18 text-[#26dcdc] cursor-pointer transition-all duration-[180ms] hover:bg-[#e2f6fe] hover:scale-[1.12] hover:shadow-[0_2px_8px_rgba(220,38,38,0.22)] active:scale-[0.94]"
+                                                            >
+                                                                <MdEdit size={14} />
+                                                            </button>
+                                                        </div>
                                                     </div>
-                                                </div>
-                                                )
-                                            }
+                                                )}
                                                 {onDelete && (
-                                                <div className="px-[15px] py-3  align-middle sticky right-0    ">
-                                                    <div className="flex justify-center">
-                                                        <button
-
-                                                            onClick={() => onDelete(item)}
-                                                            title="Delete"
-                                                            className="w-[30px] h-[30px] rounded-[7px] flex items-center justify-center bg-[#fef2f2] dark:bg-red-600/8 border border-[#fecaca] dark:border-red-600/18 text-[#dc2626] cursor-pointer transition-all duration-[180ms] hover:bg-[#fee2e2] hover:scale-[1.12] hover:shadow-[0_2px_8px_rgba(220,38,38,0.22)] active:scale-[0.94]"
-                                                        >
-                                                            <MdDelete size={14} />
-                                                        </button>
+                                                    <div className="px-[15px] py-3 align-middle sticky right-0">
+                                                        <div className="flex justify-center">
+                                                            <button
+                                                                onClick={() => onDelete(item)}
+                                                                title="Delete"
+                                                                className="w-[30px] h-[30px] rounded-[7px] flex items-center justify-center bg-[#fef2f2] dark:bg-red-600/8 border border-[#fecaca] dark:border-red-600/18 text-[#dc2626] cursor-pointer transition-all duration-[180ms] hover:bg-[#fee2e2] hover:scale-[1.12] hover:shadow-[0_2px_8px_rgba(220,38,38,0.22)] active:scale-[0.94]"
+                                                            >
+                                                                <MdDelete size={14} />
+                                                            </button>
+                                                        </div>
                                                     </div>
-                                                </div>
-                                            )}
-
-                                            
+                                                )}
                                             </td>
                                         </tr>
                                     ))}
@@ -365,8 +370,7 @@ const TodayCustomerDialog = ({
                                         >
                                             <input
                                                 type="checkbox"
-                                                className="absolute top-3 right-5"
-                                                id="selectall"
+                                                className="absolute top-3 right-5 cursor-pointer"
                                                 checked={selectedCustomers.includes(item._id)}
                                                 onChange={() => toggleSelect(item._id)}
                                             />
