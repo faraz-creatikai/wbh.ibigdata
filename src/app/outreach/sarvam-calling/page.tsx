@@ -23,6 +23,9 @@ import {
   Code2,
   Headphones,
   ChevronDown,
+  ChevronLeft,
+  ChevronRight,
+  SlidersHorizontal,
   Timer,
   PlayCircle,
   ArrowLeft,
@@ -37,7 +40,7 @@ import {
 import { toast } from "react-toastify";
 
 // --- API IMPORTS ---
-import { getCustomer } from "@/store/customer";
+import { getFilteredCustomer } from "@/store/customer";
 import { triggerSarvamCall, syncSarvamCallLogs, fetchSarvamAudio } from "@/store/sarvam/sarvam";
 import { getSalesScript } from "@/store/salescript/salesscript";
 import VoicePicker from "@/app/component/datafields/VoicePicker";
@@ -51,8 +54,34 @@ import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE, isoToFlagEmoji } from "@/app/utils
 // The customer's number / id / name are passed as query params: ?number=...&customerId=...&name=...
 const DIALER_ROUTE = "/dialer";
 
-// How many customers are rendered in the left list at a time ("Load more" adds this many)
-const PAGE_SIZE = 20;
+// =====================================================================
+// CUSTOMER LIST PAGINATION
+// =====================================================================
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]; // "Rows" dropdown
+const DEFAULT_PAGE_SIZE = 20; // sent as `Limit`
+const SEARCH_DEBOUNCE_MS = 400; // wait after typing before calling the API
+
+// Filters supported by GET /customer (getCustomer controller). Each key is the query param name.
+const FILTER_FIELDS: { key: string; label: string; options?: string[] }[] = [
+  { key: "Campaign", label: "Campaign" },
+  { key: "CustomerType", label: "Customer type" },
+  { key: "LeadTemperature", label: "Lead temperature", options: ["hot", "warm", "cold"] },
+  { key: "LeadType", label: "Lead type" },
+  { key: "StatusType", label: "Status" },
+  { key: "City", label: "City" },
+  { key: "Location", label: "Location" },
+  { key: "User", label: "Assigned to" },
+];
+const EMPTY_FILTERS = {
+  Campaign: "", CustomerType: "", LeadTemperature: "", LeadType: "", StatusType: "",
+  City: "", Location: "", User: "",
+  StartDate: "", EndDate: "",
+  favouritesOnly: false,
+};
+type CustomerFilters = typeof EMPTY_FILTERS;
+
+const SEARCH_FIELDS = ["All", "Name", "Campaign", "Phone"] as const;
+type SearchFieldType = (typeof SEARCH_FIELDS)[number];
 
 // After an AI call starts, the selected customer's log is re-fetched silently at these
 // delays (ms). Sarvam only publishes a call to the log after it ends and is processed.
@@ -669,10 +698,23 @@ export default function CustomerCallingPage() {
   // Selection & search
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [searchQuery, setSearchQuery] = useState("");
-  const [searchField, setSearchField] = useState<"All" | "Name" | "Campaign" | "Phone">("All");
+  const [searchField, setSearchField] = useState<SearchFieldType>("All");
   const [isListCollapsed, setIsListCollapsed] = useState(false);
-  // How many customers are currently rendered in the list
-  const [visibleCount, setVisibleCount] = useState(PAGE_SIZE);
+
+  // Server-side pagination, search & filters
+  const [page, setPage] = useState(1);
+  const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE);
+  const [hasNext, setHasNext] = useState(false);
+  const [debouncedQuery, setDebouncedQuery] = useState("");
+  const [filtersOpen, setFiltersOpen] = useState(false);
+  const [filters, setFilters] = useState<CustomerFilters>(EMPTY_FILTERS);
+  const [appliedFilters, setAppliedFilters] = useState<CustomerFilters>(EMPTY_FILTERS);
+  // Every customer ever loaded, by id, so the open customer and any multi-select picks
+  // survive page / search / filter changes.
+  const [knownCustomers, setKnownCustomers] = useState<Record<string, any>>({});
+  const genRef = useRef(0); // bumps per request so stale responses are ignored
+  const lastQueryKeyRef = useRef("");
+  const filterWrapRef = useRef<HTMLDivElement>(null);
 
   // --- LAYOUT ---
   // The page is a fixed-height "app shell": header on top, two panes below, and each pane
@@ -736,35 +778,126 @@ export default function CustomerCallingPage() {
     };
   }, []);
 
-  // --- INITIAL DATA FETCH (customers only; logs load when a customer is selected) ---
+  // Stop pending log re-fetches when leaving the page
+  // (customers are loaded by the queryKey effect below; logs load when a customer is selected)
   useEffect(() => {
-    fetchData();
-    return clearPollTimers; // stop pending re-fetches when leaving the page
+    return clearPollTimers;
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Back to the first page whenever the search changes
+  // Close the filter dropdown on outside click / Esc
   useEffect(() => {
-    setVisibleCount(PAGE_SIZE);
-  }, [searchQuery, searchField]);
+    if (!filtersOpen) return;
+    const out = (e: MouseEvent) => {
+      if (!filterWrapRef.current?.contains(e.target as Node)) setFiltersOpen(false);
+    };
+    const esc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setFiltersOpen(false);
+    };
+    document.addEventListener("mousedown", out);
+    document.addEventListener("keydown", esc);
+    return () => {
+      document.removeEventListener("mousedown", out);
+      document.removeEventListener("keydown", esc);
+    };
+  }, [filtersOpen]);
 
   const getTelHref = (num?: string) => {
     const cleaned = (num || "").replace(/[^\d+]/g, "");
     return cleaned ? `tel:${cleaned}` : undefined;
   };
 
-  const fetchData = async () => {
-    setIsCustomersLoading(true);
-    try {
-      const customersRes = await getCustomer();
-      if (customersRes) setCustomers(customersRes);
-    } catch (err) {
-      console.error(err);
-      toast.error("Failed to load customers.");
-    } finally {
-      setIsCustomersLoading(false);
+  // --- PAGINATED CUSTOMER LOADER: GET /customer?Limit=&Skip=&<filters> via getFilteredCustomer ---
+  const buildCustomerParams = (pageNum: number) => {
+    // Ask for ONE extra row: if it comes back there is a next page (the API doesn't expose a total).
+    const params = new URLSearchParams({
+      Limit: String(pageSize + 1),
+      Skip: String((pageNum - 1) * pageSize),
+      sort: "desc",
+    });
+
+    // Search box
+    if (debouncedQuery) {
+      if (searchField === "Campaign") params.set("Campaign", debouncedQuery);
+      else if (searchField === "Phone") params.set("ContactNumber", debouncedQuery);
+      else params.set("Keyword", debouncedQuery); // "All" and "Name"
     }
+
+    // Filter panel (overrides the search-chip value for the same param)
+    FILTER_FIELDS.forEach(({ key }) => {
+      const v = String((appliedFilters as any)[key] || "").trim();
+      if (v) params.set(key, v);
+    });
+    // Backend only applies the date range when BOTH dates are present
+    if (appliedFilters.StartDate && appliedFilters.EndDate) {
+      params.set("StartDate", appliedFilters.StartDate);
+      params.set("EndDate", appliedFilters.EndDate);
+    }
+    if (appliedFilters.favouritesOnly) params.set("isFavourite", "true");
+
+    return params.toString();
   };
+
+  const fetchCustomerPage = async (pageNum: number) => {
+    const gen = ++genRef.current;
+    setIsCustomersLoading(true);
+
+    const res = await getFilteredCustomer(buildCustomerParams(pageNum));
+    if (gen !== genRef.current) return; // a newer request replaced this one
+
+    setIsCustomersLoading(false);
+    if (!Array.isArray(res)) {
+      toast.error("Failed to load customers.");
+      setCustomers([]);
+      setHasNext(false);
+      return;
+    }
+
+    const rows = res.slice(0, pageSize);
+    setHasNext(res.length > pageSize);
+    setCustomers(rows);
+    setKnownCustomers((prev) => {
+      const next = { ...prev };
+      rows.forEach((c: any) => {
+        next[String(c._id || c.id)] = c;
+      });
+      return next;
+    });
+    listScrollRef.current?.scrollTo({ top: 0 });
+  };
+
+  // Debounce the search box and the filter panel
+  useEffect(() => {
+    const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [searchQuery]);
+
+  useEffect(() => {
+    const t = setTimeout(() => setAppliedFilters(filters), SEARCH_DEBOUNCE_MS);
+    return () => clearTimeout(t);
+  }, [filters]);
+
+  // Fetch whenever the page, page size, search or filters change. Any change other than
+  // the page number sends you back to page 1 first.
+  const queryKey = `${debouncedQuery}|${debouncedQuery ? searchField : ""}|${JSON.stringify(appliedFilters)}|${pageSize}`;
+  useEffect(() => {
+    if (lastQueryKeyRef.current !== queryKey) {
+      lastQueryKeyRef.current = queryKey;
+      if (page !== 1) {
+        setPage(1); // this effect runs again with page 1 and fetches
+        return;
+      }
+    }
+    fetchCustomerPage(page);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [queryKey, page]);
+
+  const activeFilterCount =
+    FILTER_FIELDS.filter(({ key }) => String((filters as any)[key] || "").trim()).length +
+    (filters.StartDate && filters.EndDate ? 1 : 0) +
+    (filters.favouritesOnly ? 1 : 0);
+  const rangeFrom = customers.length ? (page - 1) * pageSize + 1 : 0;
+  const rangeTo = (page - 1) * pageSize + customers.length;
 
   // --- CALL LOGS (one customer at a time) ---
   // silent = true: no skeleton flash and no toasts (used for the automatic re-fetches)
@@ -808,7 +941,7 @@ export default function CustomerCallingPage() {
       setIsLogsLoading(false);
       return;
     }
-    const c = customers.find((x: any) => (x._id || x.id) === selectedId);
+    const c = knownCustomers[String(selectedId)];
     loadLogs(String(selectedId), c?.ContactNumber);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedId]);
@@ -877,37 +1010,8 @@ export default function CustomerCallingPage() {
     setPromptMode("casual");
   };
 
-  // --- FILTER CUSTOMERS ---
-  const SEARCH_FIELDS = ["All", "Name", "Campaign", "Phone"] as const;
-  const filteredCustomers = useMemo(() => {
-    if (!searchQuery.trim()) return customers;
-    const q = searchQuery.toLowerCase();
-    return customers.filter((c: any) => {
-      if (searchField === "All") {
-        return (
-          c.customerName?.toLowerCase().includes(q) ||
-          c.Campaign?.toLowerCase().includes(q) ||
-          c.ContactNumber?.includes(q)
-        );
-      }
-      const fieldMap: Record<string, string> = {
-        Name: c.customerName,
-        Campaign: c.Campaign,
-        Phone: c.ContactNumber,
-      };
-      return fieldMap[searchField]?.toLowerCase().includes(q);
-    });
-  }, [customers, searchQuery, searchField]);
-
-  // Only this slice is rendered in the DOM
-  const visibleCustomers = useMemo(
-    () => filteredCustomers.slice(0, visibleCount),
-    [filteredCustomers, visibleCount]
-  );
-  const hasMore = visibleCount < filteredCustomers.length;
-  const remaining = filteredCustomers.length - visibleCount;
-
-  const selectedCustomer = customers.find((c: any) => (c._id || c.id) === selectedId);
+  // The open customer reads from knownCustomers so it survives page / search / filter changes
+  const selectedCustomer = selectedId ? knownCustomers[String(selectedId)] : undefined;
 
   // Show the skeleton while loading, and also in the brief moment right after selecting
   // a customer before their logs have been requested.
@@ -1056,25 +1160,54 @@ export default function CustomerCallingPage() {
           className={`${selectedCustomer ? "hidden" : "flex"} ${isListCollapsed ? "lg:hidden" : "lg:flex"
             } flex-1 min-h-0 lg:flex-none w-full lg:w-[290px] xl:w-[320px] shrink-0 flex-col bg-gray-50/30 lg:border-r lg:border-gray-200`}
         >
-          <div className="px-4 py-4 border-b border-gray-200 bg-white shrink-0">
-            <div className="relative mb-3">
-              <div className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400">
-                <Search size={16} />
+          <div
+            ref={filterWrapRef}
+            className="relative px-3 py-3 border-b border-gray-200 bg-white shrink-0"
+          >
+            {/* Row 1: search + filter */}
+            <div className="flex items-center gap-2">
+              <div className="relative flex-1 min-w-0">
+                <Search
+                  size={15}
+                  className="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
+                />
+                <input
+                  type="text"
+                  placeholder="Search customers..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="w-full h-9 pl-9 pr-3 rounded-xl text-sm outline-none border border-gray-200 focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] transition-all bg-gray-50 focus:bg-white"
+                />
               </div>
-              <input
-                type="text"
-                placeholder="Search customers..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="w-full pl-9 pr-4 py-2.5 rounded-xl text-sm outline-none border border-gray-200 focus:border-[var(--color-primary)] focus:ring-1 focus:ring-[var(--color-primary)] transition-all bg-gray-50 focus:bg-white"
-              />
+
+              <button
+                type="button"
+                title="Filters"
+                aria-label="Filters"
+                aria-expanded={filtersOpen}
+                onClick={() => setFiltersOpen((v) => !v)}
+                className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${filtersOpen || activeFilterCount
+                  ? "border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)] text-[var(--color-primary)]"
+                  : "border-gray-200 bg-white text-gray-500 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)]"
+                  }`}
+              >
+                <SlidersHorizontal size={16} />
+                {activeFilterCount > 0 && (
+                  <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[9px] font-bold text-white">
+                    {activeFilterCount}
+                  </span>
+                )}
+              </button>
             </div>
-            <div className="flex items-center gap-1.5 flex-wrap">
+
+            {/* Row 2: search-in chips (single line) */}
+            <div className="mt-2 flex items-center gap-1.5 overflow-x-auto">
               {SEARCH_FIELDS.map((f) => (
                 <button
                   key={f}
+                  type="button"
                   onClick={() => setSearchField(f)}
-                  className={`text-[10px] font-bold px-3 py-1 rounded-full transition-all duration-150 border cursor-pointer ${searchField === f
+                  className={`shrink-0 whitespace-nowrap text-[10px] font-bold px-2.5 py-1 rounded-full transition-all duration-150 border cursor-pointer ${searchField === f
                     ? "bg-[var(--color-primary)] text-white border-[var(--color-primary)]"
                     : "bg-white text-gray-500 border-gray-200 hover:bg-gray-50"
                     }`}
@@ -1083,6 +1216,89 @@ export default function CustomerCallingPage() {
                 </button>
               ))}
             </div>
+
+            {/* Filter panel: opens to the RIGHT of the sidebar on desktop (never covers the list);
+                on mobile there is no room beside the list, so it drops down under the search row */}
+            {filtersOpen && (
+              <div className="absolute left-3 right-3 top-full z-30 mt-1.5 overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-xl lg:left-full lg:right-auto lg:top-3 lg:mt-0 lg:ml-3 lg:w-80">
+                <div className="flex items-center justify-between border-b border-gray-100 px-3.5 py-2.5">
+                  <span className="text-xs font-extrabold text-gray-900">Filters</span>
+                  {activeFilterCount > 0 && (
+                    <button
+                      type="button"
+                      onClick={() => setFilters(EMPTY_FILTERS)}
+                      className="text-[11px] font-semibold text-gray-400 hover:text-gray-700 cursor-pointer"
+                    >
+                      Clear all
+                    </button>
+                  )}
+                </div>
+
+                <div className="grid grid-cols-2 gap-2.5 p-3.5 max-h-[min(50vh,22rem)] overflow-y-auto lg:max-h-[min(65vh,28rem)]">
+                  {FILTER_FIELDS.map(({ key, label, options }) => (
+                    <label key={key} className="min-w-0">
+                      <span className="mb-0.5 block text-[10px] font-bold text-gray-500">{label}</span>
+                      {options ? (
+                        <select
+                          value={(filters as any)[key]}
+                          onChange={(e) => setFilters((f) => ({ ...f, [key]: e.target.value }))}
+                          className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-800 outline-none focus:border-[var(--color-primary)] capitalize"
+                        >
+                          <option value="">Any</option>
+                          {options.map((o) => (
+                            <option key={o} value={o}>{o}</option>
+                          ))}
+                        </select>
+                      ) : (
+                        <input
+                          value={(filters as any)[key]}
+                          onChange={(e) => setFilters((f) => ({ ...f, [key]: e.target.value }))}
+                          placeholder="Any"
+                          className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-800 outline-none focus:border-[var(--color-primary)]"
+                        />
+                      )}
+                    </label>
+                  ))}
+                  <label className="min-w-0">
+                    <span className="mb-0.5 block text-[10px] font-bold text-gray-500">From date</span>
+                    <input
+                      type="date"
+                      value={filters.StartDate}
+                      onChange={(e) => setFilters((f) => ({ ...f, StartDate: e.target.value }))}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-800 outline-none focus:border-[var(--color-primary)]"
+                    />
+                  </label>
+                  <label className="min-w-0">
+                    <span className="mb-0.5 block text-[10px] font-bold text-gray-500">To date</span>
+                    <input
+                      type="date"
+                      value={filters.EndDate}
+                      onChange={(e) => setFilters((f) => ({ ...f, EndDate: e.target.value }))}
+                      className="w-full rounded-lg border border-gray-200 bg-white px-2 py-1.5 text-xs text-gray-800 outline-none focus:border-[var(--color-primary)]"
+                    />
+                  </label>
+                  <label className="col-span-2 flex items-center gap-2 text-xs font-semibold text-gray-600 cursor-pointer">
+                    <input
+                      type="checkbox"
+                      checked={filters.favouritesOnly}
+                      onChange={(e) => setFilters((f) => ({ ...f, favouritesOnly: e.target.checked }))}
+                      className="h-3.5 w-3.5 accent-[var(--color-primary)]"
+                    />
+                    Favourites only
+                  </label>
+                </div>
+
+                <div className="flex justify-end border-t border-gray-100 px-3.5 py-2.5">
+                  <button
+                    type="button"
+                    onClick={() => setFiltersOpen(false)}
+                    className="rounded-lg bg-[var(--color-primary)] px-3.5 py-1.5 text-xs font-bold text-white hover:bg-[var(--color-primary-dark)] cursor-pointer"
+                  >
+                    Done
+                  </button>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* The list's own scroll area (desktop and mobile) */}
@@ -1099,14 +1315,14 @@ export default function CustomerCallingPage() {
                   </div>
                 ))}
               </div>
-            ) : filteredCustomers.length === 0 ? (
+            ) : customers.length === 0 ? (
               <div className="flex flex-col items-center justify-center py-10 lg:py-0 lg:h-full text-center p-6">
                 <Search size={32} className="text-gray-300 mb-3" />
                 <p className="text-sm font-bold text-gray-500">No customers found</p>
               </div>
             ) : (
               <div className="p-2 space-y-1">
-                {visibleCustomers.map((c: any) => {
+                {customers.map((c: any) => {
                   const cId = c._id || c.id;
                   const isSelected = selectedId === cId;
 
@@ -1144,19 +1360,51 @@ export default function CustomerCallingPage() {
                     </div>
                   );
                 })}
-
-                {hasMore && (
-                  <button
-                    onClick={() => setVisibleCount((v) => v + PAGE_SIZE)}
-                    className="w-full mt-1 py-3 text-xs font-bold text-gray-500 rounded-xl border border-dashed border-gray-200 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)] hover:bg-[var(--color-primary-lighter)] transition-colors cursor-pointer"
-                  >
-                    Load {Math.min(PAGE_SIZE, remaining)} more
-                    <span className="font-medium text-gray-400"> ({remaining} remaining)</span>
-                  </button>
-                )}
               </div>
             )}
           </div>
+
+          {/* Pagination */}
+          {(customers.length > 0 || page > 1) && (
+            <div className="shrink-0 flex items-center justify-between gap-2 border-t border-gray-200 bg-white px-3 py-2.5">
+              <label className="flex items-center gap-1.5 text-[11px] font-semibold text-gray-500">
+                Rows
+                <select
+                  value={pageSize}
+                  onChange={(e) => setPageSize(Number(e.target.value))}
+                  className="rounded-lg border border-gray-200 bg-white px-1.5 py-1 text-[11px] font-bold text-gray-700 outline-none focus:border-[var(--color-primary)] cursor-pointer"
+                >
+                  {PAGE_SIZE_OPTIONS.map((n) => (
+                    <option key={n} value={n}>{n}</option>
+                  ))}
+                </select>
+              </label>
+              <div className="flex items-center gap-1">
+                <button
+                  type="button"
+                  aria-label="Previous page"
+                  disabled={page === 1 || isCustomersLoading}
+                  onClick={() => setPage((p) => Math.max(1, p - 1))}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                >
+                  <ChevronLeft size={15} />
+                </button>
+                <span className="min-w-[78px] text-center text-[11px] font-bold text-gray-700">
+                  {rangeFrom ? `${rangeFrom}–${rangeTo}` : "—"}
+                  <span className="font-medium text-gray-400"> · p{page}</span>
+                </span>
+                <button
+                  type="button"
+                  aria-label="Next page"
+                  disabled={!hasNext || isCustomersLoading}
+                  onClick={() => setPage((p) => p + 1)}
+                  className="flex h-7 w-7 items-center justify-center rounded-lg border border-gray-200 text-gray-600 hover:bg-gray-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                >
+                  <ChevronRight size={15} />
+                </button>
+              </div>
+            </div>
+          )}
         </div>
 
         {/* ================= RIGHT PANEL ================= */}

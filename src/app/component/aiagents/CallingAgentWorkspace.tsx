@@ -1,7 +1,33 @@
 "use client"
 import { formatDateDMY } from '@/app/utils/formatDateDMY'
-import { getCustomer, getQualification, startCallByAIAgent, updateCustomer } from '@/store/customer'
+import { getFilteredCustomer, getQualification, startCallByAIAgent, updateCustomer } from '@/store/customer'
 import React, { useEffect, useRef, useState, useMemo } from 'react'
+
+// =====================================================================
+// CUSTOMER LIST PAGINATION
+// =====================================================================
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]   // "Rows" dropdown
+const DEFAULT_PAGE_SIZE = 20                  // sent as `Limit`
+const SEARCH_DEBOUNCE_MS = 400                // wait after typing before calling the API
+
+// Filters supported by GET /customer (getCustomer controller). Each key is the query param name.
+const FILTER_FIELDS: { key: string; label: string; options?: string[] }[] = [
+    { key: "Campaign", label: "Campaign" },
+    { key: "CustomerType", label: "Customer type" },
+    { key: "LeadTemperature", label: "Lead temperature", options: ["hot", "warm", "cold"] },
+    { key: "LeadType", label: "Lead type" },
+    { key: "StatusType", label: "Status" },
+    { key: "City", label: "City" },
+    { key: "Location", label: "Location" },
+    { key: "User", label: "Assigned to" },
+]
+const EMPTY_FILTERS = {
+    Campaign: "", CustomerType: "", LeadTemperature: "", LeadType: "", StatusType: "",
+    City: "", Location: "", User: "",
+    StartDate: "", EndDate: "",
+    favouritesOnly: false,
+}
+type CustomerFilters = typeof EMPTY_FILTERS
 
 /* ── tiny icon components (no extra deps) ── */
 const SearchIcon = () => (
@@ -29,6 +55,22 @@ const SparkleIcon = () => (
 const ClearIcon = () => (
     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
+    </svg>
+)
+const SlidersIcon = () => (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+            d="M4 6h16M15 4v4M4 12h16M9 10v4M4 18h16M17 16v4" />
+    </svg>
+)
+const ChevronLeftIcon = () => (
+    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M15 19l-7-7 7-7" />
+    </svg>
+)
+const ChevronRightIcon = () => (
+    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M9 5l7 7-7 7" />
     </svg>
 )
 
@@ -74,6 +116,7 @@ const Avatar = ({ name }: { name: string }) => {
 
 /* ─────────────────────────────────────────────── */
 const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
+    // Current page of customers only (server-side pagination)
     const [customers, setCustomers] = useState<any[]>([])
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [prompt, setPrompt] = useState('')
@@ -84,6 +127,22 @@ const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const [isCustomersLoading, setIsCustomersLoading] = useState(true)
+
+    // Server-side pagination, search & filters
+    const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+    const [hasNext, setHasNext] = useState(false)
+    const [loadError, setLoadError] = useState(false)
+    const [debouncedQuery, setDebouncedQuery] = useState('')
+    const [filtersOpen, setFiltersOpen] = useState(false)
+    const [filters, setFilters] = useState<CustomerFilters>(EMPTY_FILTERS)
+    const [appliedFilters, setAppliedFilters] = useState<CustomerFilters>(EMPTY_FILTERS)
+    // Every customer ever loaded, by id, so the open customer survives page / search / filter changes.
+    const [knownCustomers, setKnownCustomers] = useState<Record<string, any>>({})
+    const genRef = useRef(0)            // bumps per request so stale responses are ignored
+    const lastQueryKeyRef = useRef('')
+    const filterWrapRef = useRef<HTMLDivElement>(null)
+    const listScrollRef = useRef<HTMLDivElement>(null)
 
     const mapCustomer = (item: any) => {
         const date = new Date(item.createdAt)
@@ -125,24 +184,107 @@ const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
         }
     }
 
-   useEffect(() => {
-    if (!isOpen) return;
+    // --- PAGINATED CUSTOMER LOADER: GET /customer?Limit=&Skip=&<filters> via getFilteredCustomer ---
+    const buildCustomerParams = (pageNum: number) => {
+        // Ask for ONE extra row: if it comes back there is a next page (the API doesn't expose a total).
+        const params = new URLSearchParams({
+            Limit: String(pageSize + 1),
+            Skip: String((pageNum - 1) * pageSize),
+            sort: 'desc',
+        })
 
-    const fetchCustomers = async () => {
-        setIsCustomersLoading(true);
-
-        try {
-            const res: any = await getCustomer();
-            if (res) setCustomers(res.map(mapCustomer));
-        } catch (err) {
-            console.error(err);
-        } finally {
-            setIsCustomersLoading(false);
+        // Search box
+        if (debouncedQuery) {
+            if (searchField === 'Campaign') params.set('Campaign', debouncedQuery)
+            else if (searchField === 'Phone') params.set('ContactNumber', debouncedQuery)
+            else if (searchField === 'Type') params.set('CustomerType', debouncedQuery)
+            else params.set('Keyword', debouncedQuery) // "All", "Name" and "Email"
         }
-    };
 
-    fetchCustomers();
-}, [isOpen]);
+        // Filter panel (overrides the search-chip value for the same param)
+        FILTER_FIELDS.forEach(({ key }) => {
+            const v = String((appliedFilters as any)[key] || '').trim()
+            if (v) params.set(key, v)
+        })
+        // Backend only applies the date range when BOTH dates are present
+        if (appliedFilters.StartDate && appliedFilters.EndDate) {
+            params.set('StartDate', appliedFilters.StartDate)
+            params.set('EndDate', appliedFilters.EndDate)
+        }
+        if (appliedFilters.favouritesOnly) params.set('isFavourite', 'true')
+
+        return params.toString()
+    }
+
+    const fetchCustomerPage = async (pageNum: number) => {
+        const gen = ++genRef.current
+        setIsCustomersLoading(true)
+        setLoadError(false)
+
+        const res: any = await getFilteredCustomer(buildCustomerParams(pageNum))
+        if (gen !== genRef.current) return // a newer request replaced this one
+
+        setIsCustomersLoading(false)
+        if (!Array.isArray(res)) {
+            setLoadError(true)
+            setCustomers([])
+            setHasNext(false)
+            return
+        }
+
+        const rows = res.slice(0, pageSize).map(mapCustomer)
+        setHasNext(res.length > pageSize)
+        setCustomers(rows)
+        setKnownCustomers((prev) => {
+            const next = { ...prev }
+            rows.forEach((c: any) => { next[String(c._id)] = c })
+            return next
+        })
+        listScrollRef.current?.scrollTo({ top: 0 })
+    }
+
+    // Debounce the search box and the filter panel
+    useEffect(() => {
+        const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), SEARCH_DEBOUNCE_MS)
+        return () => clearTimeout(t)
+    }, [searchQuery])
+
+    useEffect(() => {
+        const t = setTimeout(() => setAppliedFilters(filters), SEARCH_DEBOUNCE_MS)
+        return () => clearTimeout(t)
+    }, [filters])
+
+    // Fetch (only while open) whenever the page, page size, search or filters change.
+    // Any change other than the page number sends you back to page 1 first.
+    const queryKey = `${debouncedQuery}|${debouncedQuery ? searchField : ''}|${JSON.stringify(appliedFilters)}|${pageSize}`
+    useEffect(() => {
+        if (!isOpen) return
+        if (lastQueryKeyRef.current !== queryKey) {
+            lastQueryKeyRef.current = queryKey
+            if (page !== 1) {
+                setPage(1) // this effect runs again with page 1 and fetches
+                return
+            }
+        }
+        fetchCustomerPage(page)
+    }, [queryKey, page, isOpen])
+
+    // Close the filter dropdown on outside click / Esc
+    useEffect(() => {
+        if (!filtersOpen) return
+        const out = (e: MouseEvent) => { if (!filterWrapRef.current?.contains(e.target as Node)) setFiltersOpen(false) }
+        const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setFiltersOpen(false) }
+        document.addEventListener('mousedown', out)
+        document.addEventListener('keydown', esc)
+        return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc) }
+    }, [filtersOpen])
+
+    const activeFilterCount =
+        FILTER_FIELDS.filter(({ key }) => String((filters as any)[key] || '').trim()).length +
+        (filters.StartDate && filters.EndDate ? 1 : 0) +
+        (filters.favouritesOnly ? 1 : 0)
+    const rangeFrom = customers.length ? (page - 1) * pageSize + 1 : 0
+    const rangeTo = (page - 1) * pageSize + customers.length
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
@@ -150,28 +292,8 @@ const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
 
     const SEARCH_FIELDS = ['All', 'Name', 'Email', 'Campaign', 'Type', 'Phone'] as const
 
-    const filteredCustomers = useMemo(() => {
-        if (!searchQuery.trim()) return customers
-        const q = searchQuery.toLowerCase()
-        return customers.filter((c: any) => {
-            if (searchField === 'All') {
-                return (
-                    c.Name?.toLowerCase().includes(q) ||
-                    c.Email?.toLowerCase().includes(q) ||
-                    c.Campaign?.toLowerCase().includes(q) ||
-                    c.Type?.toLowerCase().includes(q) ||
-                    c.ContactNumber?.includes(q)
-                )
-            }
-            const fieldMap: Record<string, string> = {
-                Name: c.Name, Email: c.Email, Campaign: c.Campaign,
-                Type: c.Type, Phone: c.ContactNumber,
-            }
-            return fieldMap[searchField]?.toLowerCase().includes(q)
-        })
-    }, [customers, searchQuery, searchField])
-
-    const selectedCustomer = customers.find((c: any) => c._id === selectedId)
+    // Reads from knownCustomers so the open customer survives page / search / filter changes
+    const selectedCustomer = selectedId ? knownCustomers[String(selectedId)] : undefined
 
     const autoResize = () => {
         const el = textareaRef.current
@@ -290,62 +412,167 @@ const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
                         <span className="text-[11px] font-semibold tracking-wide uppercase" style={{ color: '#64748b' }}>
                             Customers
                         </span>
-                        <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-md"
-                            style={{ background: '#f1f5f9', color: '#94a3b8' }}>
-                            {filteredCustomers.length}
-                        </span>
                     </div>
 
-                    {/* Search bar */}
-                    <div className="relative mb-2">
-                        <div className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: '#94a3b8' }}>
-                            <SearchIcon />
-                        </div>
-                        <input
-                            type="text"
-                            placeholder="Search customers…"
-                            value={searchQuery}
-                            onChange={e => setSearchQuery(e.target.value)}
-                            className="w-full pl-8 pr-7 py-2 rounded-xl text-[11.5px] outline-none border transition-all duration-150"
-                            style={{ background: '#f8fafc', borderColor: '#e2e8f0', color: '#334155' }}
-                            onFocus={e => {
-                                e.currentTarget.style.borderColor = '#7dd3fc'
-                                e.currentTarget.style.boxShadow = '0 0 0 3px rgba(125,211,252,0.12)'
-                            }}
-                            onBlur={e => {
-                                e.currentTarget.style.borderColor = '#e2e8f0'
-                                e.currentTarget.style.boxShadow = 'none'
-                            }}
-                        />
-                        {searchQuery && (
-                            <button onClick={() => setSearchQuery('')}
-                                className="absolute right-2.5 top-1/2 -translate-y-1/2 transition-colors"
-                                style={{ color: '#cbd5e1' }}
-                                onMouseEnter={e => (e.currentTarget as HTMLElement).style.color = '#94a3b8'}
-                                onMouseLeave={e => (e.currentTarget as HTMLElement).style.color = '#cbd5e1'}
+                    <div ref={filterWrapRef} className="relative">
+                        {/* Row 1: search + filters */}
+                        <div className="flex items-center gap-2 mb-2">
+                            <div className="relative flex-1 min-w-0">
+                                <div className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: '#94a3b8' }}>
+                                    <SearchIcon />
+                                </div>
+                                <input
+                                    type="text"
+                                    placeholder="Search customers…"
+                                    value={searchQuery}
+                                    onChange={e => setSearchQuery(e.target.value)}
+                                    className="w-full pl-8 pr-7 py-2 rounded-xl text-[11.5px] outline-none border transition-all duration-150"
+                                    style={{ background: '#f8fafc', borderColor: '#e2e8f0', color: '#334155' }}
+                                    onFocus={e => {
+                                        e.currentTarget.style.borderColor = '#7dd3fc'
+                                        e.currentTarget.style.boxShadow = '0 0 0 3px rgba(125,211,252,0.12)'
+                                    }}
+                                    onBlur={e => {
+                                        e.currentTarget.style.borderColor = '#e2e8f0'
+                                        e.currentTarget.style.boxShadow = 'none'
+                                    }}
+                                />
+                                {searchQuery && (
+                                    <button onClick={() => setSearchQuery('')}
+                                        className="absolute right-2.5 top-1/2 -translate-y-1/2 transition-colors"
+                                        style={{ color: '#cbd5e1' }}
+                                        onMouseEnter={e => (e.currentTarget as HTMLElement).style.color = '#94a3b8'}
+                                        onMouseLeave={e => (e.currentTarget as HTMLElement).style.color = '#cbd5e1'}
+                                    >
+                                        <ClearIcon />
+                                    </button>
+                                )}
+                            </div>
+
+                            <button
+                                type="button"
+                                title="Filters"
+                                aria-label="Filters"
+                                aria-expanded={filtersOpen}
+                                onClick={() => setFiltersOpen(v => !v)}
+                                className="relative flex h-[35px] w-[35px] flex-shrink-0 cursor-pointer items-center justify-center rounded-xl border transition-all duration-150"
+                                style={filtersOpen || activeFilterCount > 0
+                                    ? { background: '#f0f9ff', borderColor: '#bae6fd', color: '#0284c7' }
+                                    : { background: '#ffffff', borderColor: '#e2e8f0', color: '#64748b' }}
                             >
-                                <ClearIcon />
+                                <SlidersIcon />
+                                {activeFilterCount > 0 && (
+                                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold" style={{ background: '#0284c7', color: '#ffffff' }}>
+                                        {activeFilterCount}
+                                    </span>
+                                )}
                             </button>
-                        )}
-                    </div>
+                        </div>
 
-                    {/* Filter chips */}
-                    <div className="flex items-center gap-1 flex-wrap">
-                        {SEARCH_FIELDS.map(f => (
-                            <button key={f} onClick={() => setSearchField(f as any)}
-                                className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full transition-all duration-150"
-                                style={searchField === f
-                                    ? { background: '#0284c7', color: '#ffffff' }
-                                    : { background: '#f1f5f9', color: '#94a3b8' }
-                                }>
-                                {f}
-                            </button>
-                        ))}
+                        {/* Row 2: search-in chips (single line) */}
+                        <div className="flex items-center gap-1 overflow-x-auto" style={{ scrollbarWidth: 'none' }}>
+                            {SEARCH_FIELDS.map(f => (
+                                <button key={f} onClick={() => setSearchField(f as any)}
+                                    className="flex-shrink-0 whitespace-nowrap text-[9.5px] font-semibold px-2 py-0.5 rounded-full transition-all duration-150"
+                                    style={searchField === f
+                                        ? { background: '#0284c7', color: '#ffffff' }
+                                        : { background: '#f1f5f9', color: '#94a3b8' }
+                                    }>
+                                    {f}
+                                </button>
+                            ))}
+                        </div>
+
+                        {/* Filter panel: opens to the RIGHT of the sidebar on desktop (never covers the list);
+                            on mobile there is no room beside the list, so it drops down under the search row */}
+                        {filtersOpen && (
+                            <div className="absolute left-0 right-0 top-full z-30 mt-1.5 overflow-hidden rounded-2xl border bg-white lg:left-full lg:right-auto lg:top-0 lg:mt-0 lg:ml-4 lg:w-80"
+                                style={{ borderColor: '#e2e8f0', boxShadow: '0 12px 32px rgba(0,0,0,0.12)' }}>
+                                <div className="flex items-center justify-between border-b px-3.5 py-2.5" style={{ borderColor: '#f1f5f9' }}>
+                                    <span className="text-[11.5px] font-bold" style={{ color: '#0f172a' }}>Filters</span>
+                                    {activeFilterCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setFilters(EMPTY_FILTERS)}
+                                            className="text-[10.5px] font-semibold cursor-pointer hover:text-slate-700"
+                                            style={{ color: '#94a3b8' }}
+                                        >
+                                            Clear all
+                                        </button>
+                                    )}
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2.5 p-3.5 max-h-[min(50vh,22rem)] overflow-y-auto lg:max-h-[min(65vh,28rem)]" style={{ scrollbarWidth: 'thin' }}>
+                                    {FILTER_FIELDS.map(({ key, label, options }) => (
+                                        <label key={key} className="min-w-0">
+                                            <span className="mb-0.5 block text-[9.5px] font-bold" style={{ color: '#64748b' }}>{label}</span>
+                                            {options ? (
+                                                <select
+                                                    value={(filters as any)[key]}
+                                                    onChange={e => setFilters(f => ({ ...f, [key]: e.target.value }))}
+                                                    className="w-full rounded-lg border bg-white px-2 py-1.5 text-[11px] outline-none capitalize border-slate-200 text-slate-700 focus:border-sky-300"
+                                                >
+                                                    <option value="">Any</option>
+                                                    {options.map(o => (
+                                                        <option key={o} value={o}>{o}</option>
+                                                    ))}
+                                                </select>
+                                            ) : (
+                                                <input
+                                                    value={(filters as any)[key]}
+                                                    onChange={e => setFilters(f => ({ ...f, [key]: e.target.value }))}
+                                                    placeholder="Any"
+                                                    className="w-full rounded-lg border bg-white px-2 py-1.5 text-[11px] outline-none border-slate-200 text-slate-700 focus:border-sky-300"
+                                                />
+                                            )}
+                                        </label>
+                                    ))}
+                                    <label className="min-w-0">
+                                        <span className="mb-0.5 block text-[9.5px] font-bold" style={{ color: '#64748b' }}>From date</span>
+                                        <input
+                                            type="date"
+                                            value={filters.StartDate}
+                                            onChange={e => setFilters(f => ({ ...f, StartDate: e.target.value }))}
+                                            className="w-full rounded-lg border bg-white px-2 py-1.5 text-[11px] outline-none border-slate-200 text-slate-700 focus:border-sky-300"
+                                        />
+                                    </label>
+                                    <label className="min-w-0">
+                                        <span className="mb-0.5 block text-[9.5px] font-bold" style={{ color: '#64748b' }}>To date</span>
+                                        <input
+                                            type="date"
+                                            value={filters.EndDate}
+                                            onChange={e => setFilters(f => ({ ...f, EndDate: e.target.value }))}
+                                            className="w-full rounded-lg border bg-white px-2 py-1.5 text-[11px] outline-none border-slate-200 text-slate-700 focus:border-sky-300"
+                                        />
+                                    </label>
+                                    <label className="col-span-2 flex items-center gap-2 text-[11px] font-semibold cursor-pointer" style={{ color: '#475569' }}>
+                                        <input
+                                            type="checkbox"
+                                            checked={filters.favouritesOnly}
+                                            onChange={e => setFilters(f => ({ ...f, favouritesOnly: e.target.checked }))}
+                                            className="h-3.5 w-3.5 accent-sky-600"
+                                        />
+                                        Favourites only
+                                    </label>
+                                </div>
+
+                                <div className="flex justify-end border-t px-3.5 py-2.5" style={{ borderColor: '#f1f5f9' }}>
+                                    <button
+                                        type="button"
+                                        onClick={() => setFiltersOpen(false)}
+                                        className="rounded-lg px-3.5 py-1.5 text-[11px] font-bold cursor-pointer"
+                                        style={{ background: '#0284c7', color: '#ffffff' }}
+                                    >
+                                        Done
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
                 </div>
 
                 {/* Customer list */}
-                <div className="flex-1 overflow-y-auto" style={{ scrollbarWidth: 'thin', scrollbarColor: '#e2e8f0 transparent' }}>
+                <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto" style={{ scrollbarWidth: 'thin', scrollbarColor: '#e2e8f0 transparent' }}>
                     {isCustomersLoading ? (
     <div className="flex flex-col gap-3 px-4 py-4">
         {[1,2,3,4,5].map(i => (
@@ -358,15 +585,15 @@ const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
             </div>
         ))}
     </div>
-) : filteredCustomers.length === 0 ? (
+) : customers.length === 0 ? (
                         <div className="flex flex-col items-center justify-center py-10 px-4 text-center">
                             <div className="w-8 h-8 rounded-xl flex items-center justify-center mb-2"
                                 style={{ background: '#f1f5f9', color: '#cbd5e1' }}>
                                 <SearchIcon />
                             </div>
-                            <p className="text-[11px] font-medium" style={{ color: '#94a3b8' }}>No customers found</p>
+                            <p className="text-[11px] font-medium" style={{ color: '#94a3b8' }}>{loadError ? 'Failed to load customers' : 'No customers found'}</p>
                         </div>
-                    ) : filteredCustomers.map((c: any) => {
+                    ) : customers.map((c: any) => {
                         const isSelected = selectedId === c._id
                         return (
                             <button
@@ -410,6 +637,50 @@ const CallingAgentWorkspace = ({ isOpen }: { isOpen: boolean }) => {
                         )
                     })}
                 </div>
+
+                {/* Pagination */}
+                {(customers.length > 0 || page > 1) && (
+                    <div className="flex-shrink-0 flex items-center justify-between gap-2 border-t px-3 py-2.5" style={{ borderColor: '#e2e8f0', background: '#ffffff' }}>
+                        <label className="flex items-center gap-1.5 text-[10.5px] font-semibold" style={{ color: '#64748b' }}>
+                            Rows
+                            <select
+                                value={pageSize}
+                                onChange={e => setPageSize(Number(e.target.value))}
+                                className="rounded-lg border bg-white px-1.5 py-1 text-[10.5px] font-bold outline-none cursor-pointer border-slate-200 text-slate-700 focus:border-sky-300"
+                            >
+                                {PAGE_SIZE_OPTIONS.map(n => (
+                                    <option key={n} value={n}>{n}</option>
+                                ))}
+                            </select>
+                        </label>
+                        <div className="flex items-center gap-1">
+                            <button
+                                type="button"
+                                aria-label="Previous page"
+                                disabled={page === 1 || isCustomersLoading}
+                                onClick={() => setPage(p => Math.max(1, p - 1))}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                                style={{ color: '#475569' }}
+                            >
+                                <ChevronLeftIcon />
+                            </button>
+                            <span className="min-w-[78px] text-center text-[10.5px] font-bold" style={{ color: '#334155' }}>
+                                {rangeFrom ? `${rangeFrom}–${rangeTo}` : '—'}
+                                <span className="font-medium" style={{ color: '#94a3b8' }}> · p{page}</span>
+                            </span>
+                            <button
+                                type="button"
+                                aria-label="Next page"
+                                disabled={!hasNext || isCustomersLoading}
+                                onClick={() => setPage(p => p + 1)}
+                                className="flex h-7 w-7 items-center justify-center rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                                style={{ color: '#475569' }}
+                            >
+                                <ChevronRightIcon />
+                            </button>
+                        </div>
+                    </div>
+                )}
             </div>
 
             {/* ══ RIGHT PANEL ══ */}

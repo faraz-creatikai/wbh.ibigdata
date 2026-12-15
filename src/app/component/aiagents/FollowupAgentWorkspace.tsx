@@ -1,11 +1,38 @@
 "use client"
 import { formatDateDMY } from '@/app/utils/formatDateDMY'
-import { getCustomer } from '@/store/customer'
+import { getFilteredCustomer } from '@/store/customer'
 import { customerGetDataInterface } from '@/store/customer.interface'
 import { addAiFollowup } from '@/store/customerFollowups'
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 
-const PAGE_SIZE = 20
+// =====================================================================
+// CUSTOMER LIST PAGINATION
+// =====================================================================
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]   // "Rows" dropdown
+const DEFAULT_PAGE_SIZE = 20                  // sent as `Limit`
+const SEARCH_DEBOUNCE_MS = 400                // wait after typing before calling the API
+
+const SEARCH_FIELDS = ['All', 'Name', 'Campaign', 'Phone'] as const
+type SearchFieldType = typeof SEARCH_FIELDS[number]
+
+// Filters supported by GET /customer. Each key is the query param name.
+const FILTER_FIELDS: { key: string; label: string; options?: string[] }[] = [
+    { key: 'Campaign', label: 'Campaign' },
+    { key: 'CustomerType', label: 'Customer type' },
+    { key: 'LeadTemperature', label: 'Lead temperature', options: ['hot', 'warm', 'cold'] },
+    { key: 'LeadType', label: 'Lead type' },
+    { key: 'StatusType', label: 'Status' },
+    { key: 'City', label: 'City' },
+    { key: 'Location', label: 'Location' },
+    { key: 'User', label: 'Assigned to' },
+]
+const EMPTY_FILTERS = {
+    Campaign: '', CustomerType: '', LeadTemperature: '', LeadType: '', StatusType: '',
+    City: '', Location: '', User: '',
+    StartDate: '', EndDate: '',
+    favouritesOnly: false,
+}
+type CustomerFilters = typeof EMPTY_FILTERS
 
 /* ─────────────────────────── icons ─────────────────────────── */
 const CheckIcon = () => (
@@ -50,6 +77,14 @@ const ArrowIcon = ({ dir }: { dir: 'l' | 'r' }) => (
     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
             d={dir === 'l' ? 'M15 19l-7-7 7-7' : 'M9 5l7 7-7 7'} />
+    </svg>
+)
+const FilterIcon = () => (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2" />
+        <circle cx="14" cy="6" r="2" strokeWidth={2} />
+        <circle cx="8" cy="12" r="2" strokeWidth={2} />
+        <circle cx="16" cy="18" r="2" strokeWidth={2} />
     </svg>
 )
 
@@ -138,11 +173,27 @@ interface Props { onClose?: () => void; data: AIAgent | null; totalData?: number
 
 /* ─────────────────────────── component ─────────────────────────── */
 const FollowupAgentWorkspace = ({ onClose }: Props) => {
+    // Rows of the CURRENT page only
     const [customerData, setCustomerData] = useState<customerGetDataInterface[]>([])
     const [selectedIds, setSelectedIds] = useState<string[]>([])
     const [searchQuery, setSearchQuery] = useState('')
-    const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
     const [isFetching, setIsFetching] = useState(false)
+
+    // Server-side pagination, search & filters
+    const [searchField, setSearchField] = useState<SearchFieldType>('All')
+    const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+    const [hasNext, setHasNext] = useState(false)
+    const [debouncedQuery, setDebouncedQuery] = useState('')
+    const [filtersOpen, setFiltersOpen] = useState(false)
+    const [filters, setFilters] = useState<CustomerFilters>(EMPTY_FILTERS)
+    const [appliedFilters, setAppliedFilters] = useState<CustomerFilters>(EMPTY_FILTERS)
+    // Every customer ever loaded, by id, so the picks survive page / search / filter changes.
+    const [knownCustomers, setKnownCustomers] = useState<Record<string, customerGetDataInterface>>({})
+    const genRef = useRef(0)            // bumps per request so stale responses are ignored
+    const lastQueryKeyRef = useRef('')
+    const filterWrapRef = useRef<HTMLDivElement>(null)
+    const listScrollRef = useRef<HTMLDivElement>(null)
 
     const [prompt, setPrompt] = useState('')
     const [language, setLanguage] = useState('hinglish')
@@ -183,15 +234,99 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
         }
     }
 
-    const fetchCustomer = async () => {
-        setIsFetching(true)
-        const res = await getCustomer()
-        if (res) setCustomerData(res.map(mapCustomer))
-        setIsFetching(false)
+    // --- PAGINATED CUSTOMER LOADER: GET /customer?Limit=&Skip=&<filters> via getFilteredCustomer ---
+    const buildCustomerParams = (pageNum: number) => {
+        // Ask for ONE extra row: if it comes back there is a next page (the API doesn't expose a total).
+        const params = new URLSearchParams({
+            Limit: String(pageSize + 1),
+            Skip: String((pageNum - 1) * pageSize),
+            sort: 'desc',
+        })
+
+        // Search box
+        if (debouncedQuery) {
+            if (searchField === 'Campaign') params.set('Campaign', debouncedQuery)
+            else if (searchField === 'Phone') params.set('ContactNumber', debouncedQuery)
+            else params.set('Keyword', debouncedQuery) // "All" and "Name"
+        }
+
+        // Filter panel (overrides the search-chip value for the same param)
+        FILTER_FIELDS.forEach(({ key }) => {
+            const v = String((appliedFilters as any)[key] || '').trim()
+            if (v) params.set(key, v)
+        })
+        // Backend only applies the date range when BOTH dates are present
+        if (appliedFilters.StartDate && appliedFilters.EndDate) {
+            params.set('StartDate', appliedFilters.StartDate)
+            params.set('EndDate', appliedFilters.EndDate)
+        }
+        if (appliedFilters.favouritesOnly) params.set('isFavourite', 'true')
+
+        return params.toString()
     }
 
-    useEffect(() => { fetchCustomer() }, [])
-    useEffect(() => { setVisibleCount(PAGE_SIZE) }, [searchQuery])
+    const fetchCustomerPage = async (pageNum: number) => {
+        const gen = ++genRef.current
+        setIsFetching(true)
+
+        const res = await getFilteredCustomer(buildCustomerParams(pageNum))
+        if (gen !== genRef.current) return // a newer request replaced this one
+
+        setIsFetching(false)
+        if (!Array.isArray(res)) {
+            setError('Failed to load customers')
+            setCustomerData([])
+            setHasNext(false)
+            return
+        }
+
+        const rows: customerGetDataInterface[] = res.slice(0, pageSize).map(mapCustomer) as any
+        setHasNext(res.length > pageSize)
+        setCustomerData(rows)
+        setKnownCustomers(prev => {
+            const next = { ...prev }
+            rows.forEach(c => { next[String(c._id)] = c })
+            return next
+        })
+        listScrollRef.current?.scrollTo({ top: 0 })
+    }
+
+    // Debounce the search box and the filter panel
+    useEffect(() => {
+        const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), SEARCH_DEBOUNCE_MS)
+        return () => clearTimeout(t)
+    }, [searchQuery])
+
+    useEffect(() => {
+        const t = setTimeout(() => setAppliedFilters(filters), SEARCH_DEBOUNCE_MS)
+        return () => clearTimeout(t)
+    }, [filters])
+
+    // Fetch whenever the page, page size, search or filters change. Any change other than
+    // the page number sends you back to page 1 first.
+    const queryKey = `${debouncedQuery}|${debouncedQuery ? searchField : ''}|${JSON.stringify(appliedFilters)}|${pageSize}`
+    useEffect(() => {
+        if (lastQueryKeyRef.current !== queryKey) {
+            lastQueryKeyRef.current = queryKey
+            if (page !== 1) {
+                setPage(1) // this effect runs again with page 1 and fetches
+                return
+            }
+        }
+        fetchCustomerPage(page)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [queryKey, page])
+
+    // Close the filter dropdown on outside click / Esc
+    useEffect(() => {
+        if (!filtersOpen) return
+        const out = (e: MouseEvent) => { if (!filterWrapRef.current?.contains(e.target as Node)) setFiltersOpen(false) }
+        const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setFiltersOpen(false) }
+        document.addEventListener('mousedown', out)
+        document.addEventListener('keydown', esc)
+        return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc) }
+    }, [filtersOpen])
+
     useEffect(() => {
         const onKey = (e: KeyboardEvent) => {
             if (e.key === 'Escape' && showConfirm && !isSending) setShowConfirm(false)
@@ -200,22 +335,17 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
         return () => window.removeEventListener('keydown', onKey)
     }, [showConfirm, isSending])
 
-    const filteredCustomers = customerData.filter(c =>
-        c.Campaign?.includes(searchQuery) ||
-        c.Type?.includes(searchQuery) ||
-        c.SubType?.includes(searchQuery) ||
-        c.Name?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.Email?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-        c.ContactNumber?.includes(searchQuery)
-    )
+    const activeFilterCount =
+        FILTER_FIELDS.filter(({ key }) => String((filters as any)[key] || '').trim()).length +
+        (filters.StartDate && filters.EndDate ? 1 : 0) +
+        (filters.favouritesOnly ? 1 : 0)
+    const rangeFrom = customerData.length ? (page - 1) * pageSize + 1 : 0
+    const rangeTo = (page - 1) * pageSize + customerData.length
 
-    const visibleCustomers = filteredCustomers.slice(0, visibleCount)
-    const hasMore = visibleCount < filteredCustomers.length
-    const remaining = filteredCustomers.length - visibleCount
-
+    // Picks read from knownCustomers so they survive page / search / filter changes
     const selectedCustomers = useMemo(
-        () => customerData.filter(c => selectedIds.includes(c._id)),
-        [customerData, selectedIds]
+        () => selectedIds.map(id => knownCustomers[id]).filter(Boolean) as customerGetDataInterface[],
+        [knownCustomers, selectedIds]
     )
     const reachableWa = selectedCustomers.filter(c => c.ContactNumber).length
     const reachableEmail = selectedCustomers.filter(c => c.Email).length
@@ -236,11 +366,14 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
     const toggleSelect = (id: string) =>
         setSelectedIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id])
 
-    const toggleSelectAll = () =>
-        setSelectedIds(selectedIds.length === filteredCustomers.length ? [] : filteredCustomers.map(c => c._id))
+    // "Select all" now means: every customer on the current page
+    const pageIds = customerData.map(c => c._id)
+    const isAllSelected = pageIds.length > 0 && pageIds.every(id => selectedIds.includes(id))
 
-    const isAllSelected = filteredCustomers.length > 0 && selectedIds.length === filteredCustomers.length
-    const isIndeterminate = selectedIds.length > 0 && selectedIds.length < filteredCustomers.length
+    const toggleSelectAll = () =>
+        setSelectedIds(prev => isAllSelected
+            ? prev.filter(id => !pageIds.includes(id))
+            : Array.from(new Set([...prev, ...pageIds])))
 
     const autoResize = () => {
         const el = textareaRef.current
@@ -321,27 +454,149 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
     const canPreview = !!prompt.trim() && selectedIds.length > 0 && !isPreviewing
 
     return (
-        <div className="flex flex-col h-full overflow-hidden bg-stone-50 relative">
+        <div className={`flex h-full overflow-hidden bg-stone-50 relative ${step === 'compose' ? 'flex-col lg:flex-row' : 'flex-col'}`}>
 
-            {/* ══════════ CUSTOMER PICKER ══════════ */}
+            {/* ══════════ CUSTOMER PICKER (left sidebar) ══════════ */}
             {step === 'compose' && (
-                <>
-                    <div className="flex-shrink-0 bg-white border-b border-stone-200 px-4 pt-2 pb-3">
-                        <div className="relative">
-                            <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none" width="13" height="13" viewBox="0 0 24 24" fill="none">
-                                <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
-                                <path d="m16.5 16.5 4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
-                            </svg>
-                            <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
-                                placeholder="Search by name, email or phone..."
-                                className="w-full h-9 pl-8 pr-3 text-[12.5px] bg-stone-100 border border-stone-200 rounded-lg outline-none placeholder-stone-400 text-stone-800 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 transition-all" />
+                <aside className="relative flex flex-col flex-1 min-h-0 bg-white lg:flex-none lg:w-[340px] lg:shrink-0 lg:border-r lg:border-stone-200">
+                    <div ref={filterWrapRef} className="relative shrink-0 bg-white border-b border-stone-200 px-3 py-3">
+                        {/* Row 1: search + filter + select all */}
+                        <div className="flex items-center gap-2">
+                            <div className="relative flex-1 min-w-0">
+                                <svg className="absolute left-2.5 top-1/2 -translate-y-1/2 text-stone-400 pointer-events-none" width="13" height="13" viewBox="0 0 24 24" fill="none">
+                                    <circle cx="11" cy="11" r="7" stroke="currentColor" strokeWidth="2" />
+                                    <path d="m16.5 16.5 4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" />
+                                </svg>
+                                <input type="text" value={searchQuery} onChange={e => setSearchQuery(e.target.value)}
+                                    placeholder="Search by name, email or phone..."
+                                    className="w-full h-9 pl-8 pr-3 text-[12.5px] bg-stone-100 border border-stone-200 rounded-lg outline-none placeholder-stone-400 text-stone-800 focus:bg-white focus:border-indigo-400 focus:ring-2 focus:ring-indigo-100 transition-all" />
+                            </div>
+
+                            <button
+                                type="button"
+                                title="Filters"
+                                aria-label="Filters"
+                                aria-expanded={filtersOpen}
+                                onClick={() => setFiltersOpen(v => !v)}
+                                className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border transition cursor-pointer ${filtersOpen || activeFilterCount
+                                    ? 'border-indigo-300 bg-indigo-50 text-indigo-600'
+                                    : 'border-stone-200 bg-white text-stone-500 hover:border-indigo-300 hover:text-indigo-600'
+                                    }`}
+                            >
+                                <FilterIcon />
+                                {activeFilterCount > 0 && (
+                                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-indigo-600 px-1 text-[9px] font-bold text-white">
+                                        {activeFilterCount}
+                                    </span>
+                                )}
+                            </button>
                         </div>
+
+                        {/* Row 2: search-in chips (single line) */}
+                        <div className="mt-2 flex items-center gap-1.5 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
+                            {SEARCH_FIELDS.map(f => (
+                                <button
+                                    key={f}
+                                    type="button"
+                                    onClick={() => setSearchField(f)}
+                                    className={`shrink-0 whitespace-nowrap text-[10px] font-bold px-2.5 py-1 rounded-full transition-all border cursor-pointer ${searchField === f
+                                        ? 'bg-indigo-600 text-white border-indigo-600'
+                                        : 'bg-white text-stone-500 border-stone-200 hover:bg-stone-50'
+                                        }`}
+                                >
+                                    {f}
+                                </button>
+                            ))}
+                        </div>
+
+                        {/* Filter panel: opens to the RIGHT of the sidebar on desktop (never covers the list);
+                            on mobile it drops down under the search row */}
+                        {filtersOpen && (
+                            <div className="absolute left-3 right-3 top-full z-30 mt-1.5 overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-xl lg:left-full lg:right-auto lg:top-3 lg:mt-0 lg:ml-3 lg:w-80">
+                                <div className="flex items-center justify-between border-b border-stone-100 px-3.5 py-2.5">
+                                    <span className="text-xs font-extrabold text-stone-900">Filters</span>
+                                    {activeFilterCount > 0 && (
+                                        <button
+                                            type="button"
+                                            onClick={() => setFilters(EMPTY_FILTERS)}
+                                            className="text-[11px] font-semibold text-stone-400 hover:text-stone-700 cursor-pointer"
+                                        >
+                                            Clear all
+                                        </button>
+                                    )}
+                                </div>
+
+                                <div className="grid grid-cols-2 gap-2.5 p-3.5 max-h-[min(50vh,22rem)] overflow-y-auto lg:max-h-[min(65vh,28rem)]">
+                                    {FILTER_FIELDS.map(({ key, label, options }) => (
+                                        <label key={key} className="min-w-0">
+                                            <span className="mb-0.5 block text-[10px] font-bold text-stone-500">{label}</span>
+                                            {options ? (
+                                                <select
+                                                    value={(filters as any)[key]}
+                                                    onChange={e => setFilters(f => ({ ...f, [key]: e.target.value }))}
+                                                    className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-800 outline-none focus:border-indigo-400 capitalize"
+                                                >
+                                                    <option value="">Any</option>
+                                                    {options.map(o => (
+                                                        <option key={o} value={o}>{o}</option>
+                                                    ))}
+                                                </select>
+                                            ) : (
+                                                <input
+                                                    value={(filters as any)[key]}
+                                                    onChange={e => setFilters(f => ({ ...f, [key]: e.target.value }))}
+                                                    placeholder="Any"
+                                                    className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-800 outline-none focus:border-indigo-400"
+                                                />
+                                            )}
+                                        </label>
+                                    ))}
+                                    <label className="min-w-0">
+                                        <span className="mb-0.5 block text-[10px] font-bold text-stone-500">From date</span>
+                                        <input
+                                            type="date"
+                                            value={filters.StartDate}
+                                            onChange={e => setFilters(f => ({ ...f, StartDate: e.target.value }))}
+                                            className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-800 outline-none focus:border-indigo-400"
+                                        />
+                                    </label>
+                                    <label className="min-w-0">
+                                        <span className="mb-0.5 block text-[10px] font-bold text-stone-500">To date</span>
+                                        <input
+                                            type="date"
+                                            value={filters.EndDate}
+                                            onChange={e => setFilters(f => ({ ...f, EndDate: e.target.value }))}
+                                            className="w-full rounded-lg border border-stone-200 bg-white px-2 py-1.5 text-xs text-stone-800 outline-none focus:border-indigo-400"
+                                        />
+                                    </label>
+                                    <label className="col-span-2 flex items-center gap-2 text-xs font-semibold text-stone-600 cursor-pointer">
+                                        <input
+                                            type="checkbox"
+                                            checked={filters.favouritesOnly}
+                                            onChange={e => setFilters(f => ({ ...f, favouritesOnly: e.target.checked }))}
+                                            className="h-3.5 w-3.5 accent-indigo-600"
+                                        />
+                                        Favourites only
+                                    </label>
+                                </div>
+
+                                <div className="flex justify-end border-t border-stone-100 px-3.5 py-2.5">
+                                    <button
+                                        type="button"
+                                        onClick={() => setFiltersOpen(false)}
+                                        className="rounded-lg bg-indigo-600 px-3.5 py-1.5 text-xs font-bold text-white hover:bg-indigo-700 cursor-pointer"
+                                    >
+                                        Done
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </div>
 
-                    <div className="flex-shrink-0 flex items-center justify-between bg-white border-b border-stone-200 px-4 py-2">
+                    <div className="shrink-0 flex items-center justify-between bg-white border-b border-stone-200 px-3 py-2">
                         <div className="flex items-center gap-1.5 text-[11.5px] text-stone-500">
-                            <span className="bg-indigo-50 text-indigo-600 font-semibold text-[11px] px-2 py-0.5 rounded-full">{filteredCustomers.length}</span>
-                            customers
+                            <span className="bg-indigo-50 text-indigo-600 font-semibold text-[11px] px-2 py-0.5 rounded-full">{customerData.length}</span>
+                            this page
                             {selectedIds.length > 0 && (
                                 <>
                                     <span className="text-stone-300">·</span>
@@ -349,19 +604,19 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
                                 </>
                             )}
                         </div>
-                        {filteredCustomers.length > 0 && (
+                        {customerData.length > 0 && (
                             <button onClick={toggleSelectAll} className="text-[11.5px] font-medium text-indigo-500 hover:text-indigo-700 transition-colors cursor-pointer">
                                 {isAllSelected ? 'Deselect all' : 'Select all'}
                             </button>
                         )}
                     </div>
 
-                    <div className="flex-1 overflow-y-auto min-h-0">
+                    <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto">
                         {isFetching ? (
                             <div className="flex items-center justify-center py-14">
                                 <div className="w-5 h-5 rounded-full border-2 border-stone-200 border-t-indigo-500 animate-spin" />
                             </div>
-                        ) : filteredCustomers.length === 0 ? (
+                        ) : customerData.length === 0 ? (
                             <div className="flex flex-col items-center justify-center py-14 text-stone-400 text-[13px] gap-2">
                                 <svg width="30" height="30" viewBox="0 0 24 24" fill="none" className="opacity-30">
                                     <circle cx="12" cy="8" r="4" stroke="currentColor" strokeWidth="1.5" />
@@ -370,71 +625,75 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
                                 No customers found
                             </div>
                         ) : (
-                            <div className="max-h-[250px] overflow-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
-                                <table className="w-full border-collapse">
-                                    <thead className="sticky top-0 z-10">
-                                        <tr>
-                                            <th className="w-10 pl-4 py-2 bg-stone-100 border-b border-stone-200 text-left">
-                                                <div onClick={toggleSelectAll}
-                                                    className={`w-[15px] h-[15px] rounded cursor-pointer flex items-center justify-center border transition-all
-                                                        ${isAllSelected || isIndeterminate ? 'bg-indigo-600 border-indigo-600' : 'bg-white border-stone-300 hover:border-indigo-400'}`}>
-                                                    {isAllSelected && <CheckIcon />}
-                                                    {isIndeterminate && <div className="w-2 h-0.5 bg-white rounded-sm" />}
-                                                </div>
-                                            </th>
-                                            {['Campaign', 'Customer', 'Contact'].map(h => (
-                                                <th key={h} className="py-2 px-2 text-left text-[10.5px] font-semibold uppercase tracking-wider text-stone-400 bg-stone-100 border-b border-stone-200">{h}</th>
-                                            ))}
-                                        </tr>
-                                    </thead>
-                                    <tbody>
-                                        {visibleCustomers.map(c => {
-                                            const isSelected = selectedIds.includes(c._id)
-                                            return (
-                                                <tr key={c._id} onClick={() => toggleSelect(c._id)}
-                                                    className={`border-b border-stone-100 cursor-pointer transition-colors ${isSelected ? 'bg-indigo-50 hover:bg-indigo-100/70' : 'bg-white hover:bg-stone-50'}`}>
-                                                    <td className="pl-4 py-2.5 w-10 align-middle">
-                                                        <div className={`w-[15px] h-[15px] rounded flex items-center justify-center border flex-shrink-0 transition-all ${isSelected ? 'bg-indigo-600 border-indigo-600' : 'bg-white border-stone-300'}`}>
-                                                            {isSelected && <CheckIcon />}
-                                                        </div>
-                                                    </td>
-                                                    <td className="py-2.5 px-2 align-middle">
-                                                        <p className="text-[12.5px] font-medium text-stone-800 truncate leading-none">{c.Campaign || '—'}</p>
-                                                        <p className="text-[11px] text-indigo-400 truncate mt-0.5">{c.Type || '—'}</p>
-                                                    </td>
-                                                    <td className="py-2.5 px-2 align-middle">
-                                                        <div className="flex items-center gap-1.5">
-                                                            <p className="text-[12.5px] font-medium text-stone-800 truncate leading-none">{c.Name || '—'}</p>
-                                                            {!c.Email && <span className="text-[8.5px] font-bold px-1 py-0.5 rounded bg-red-50 text-red-600 flex-shrink-0">no email</span>}
-                                                            {!c.ContactNumber && <span className="text-[8.5px] font-bold px-1 py-0.5 rounded bg-red-50 text-red-600 flex-shrink-0">no phone</span>}
-                                                        </div>
-                                                        <p className="text-[11px] text-indigo-400 truncate mt-0.5">{c.Email || '—'}</p>
-                                                    </td>
-                                                    <td className="py-2.5 px-2 pr-4 align-middle">
-                                                        <p className="text-[12px] text-stone-600 tabular-nums whitespace-nowrap">{c.ContactNumber || '—'}</p>
-                                                        {c.City && <p className="text-[11px] text-stone-400 mt-0.5 truncate">{c.City}</p>}
-                                                    </td>
-                                                </tr>
-                                            )
-                                        })}
-                                        {hasMore && (
-                                            <tr>
-                                                <td colSpan={4} className="px-4 py-3 bg-white">
-                                                    <button onClick={e => { e.stopPropagation(); setVisibleCount(v => v + PAGE_SIZE) }}
-                                                        className="w-full flex items-center justify-center gap-2 py-2 rounded-lg border border-dashed border-stone-300 text-[12px] font-medium text-stone-500 hover:border-indigo-400 hover:text-indigo-600 hover:bg-indigo-50/40 transition-all cursor-pointer">
-                                                        Load {Math.min(PAGE_SIZE, remaining)} more
-                                                        <span className="text-[11px] text-stone-400 font-normal">({remaining} remaining)</span>
-                                                    </button>
-                                                </td>
-                                            </tr>
-                                        )}
-                                        <tr><td colSpan={4} className="py-2" /></tr>
-                                    </tbody>
-                                </table>
-                            </div>
+                            customerData.map(c => {
+                                const isSelected = selectedIds.includes(c._id)
+                                return (
+                                    <div key={c._id} onClick={() => toggleSelect(c._id)}
+                                        className={`flex items-start gap-2.5 pl-3 pr-3 py-2.5 border-b border-stone-100 cursor-pointer transition-colors ${isSelected ? 'bg-indigo-50 hover:bg-indigo-100/70' : 'bg-white hover:bg-stone-50'}`}>
+                                        <div className={`mt-0.5 w-[15px] h-[15px] rounded flex items-center justify-center border flex-shrink-0 transition-all ${isSelected ? 'bg-indigo-600 border-indigo-600' : 'bg-white border-stone-300'}`}>
+                                            {isSelected && <CheckIcon />}
+                                        </div>
+                                        <div className="flex-1 min-w-0">
+                                            <div className="flex items-center gap-1.5">
+                                                <p className="text-[12.5px] font-medium text-stone-800 truncate leading-none">{c.Name || '—'}</p>
+                                                {!c.Email && <span className="text-[8.5px] font-bold px-1 py-0.5 rounded bg-red-50 text-red-600 flex-shrink-0">no email</span>}
+                                                {!c.ContactNumber && <span className="text-[8.5px] font-bold px-1 py-0.5 rounded bg-red-50 text-red-600 flex-shrink-0">no phone</span>}
+                                            </div>
+                                            <p className="text-[11px] text-indigo-400 truncate mt-0.5">{c.Email || '—'}</p>
+                                            <p className="text-[11px] text-stone-400 truncate mt-0.5">{c.Campaign || '—'} · {c.Type || '—'}</p>
+                                        </div>
+                                        <div className="flex-shrink-0 text-right">
+                                            <p className="text-[12px] text-stone-600 tabular-nums whitespace-nowrap">{c.ContactNumber || '—'}</p>
+                                            {c.City && <p className="text-[11px] text-stone-400 mt-0.5 truncate max-w-[90px]">{c.City}</p>}
+                                        </div>
+                                    </div>
+                                )
+                            })
                         )}
                     </div>
-                </>
+
+                    {/* Pagination */}
+                    {(customerData.length > 0 || page > 1) && (
+                        <div className="shrink-0 flex items-center justify-between gap-2 border-t border-stone-200 bg-white px-3 py-2.5">
+                            <label className="flex items-center gap-1.5 text-[11px] font-semibold text-stone-500">
+                                Rows
+                                <select
+                                    value={pageSize}
+                                    onChange={e => setPageSize(Number(e.target.value))}
+                                    className="rounded-lg border border-stone-200 bg-white px-1.5 py-1 text-[11px] font-bold text-stone-700 outline-none focus:border-indigo-400 cursor-pointer"
+                                >
+                                    {PAGE_SIZE_OPTIONS.map(n => (
+                                        <option key={n} value={n}>{n}</option>
+                                    ))}
+                                </select>
+                            </label>
+                            <div className="flex items-center gap-1">
+                                <button
+                                    type="button"
+                                    aria-label="Previous page"
+                                    disabled={page === 1 || isFetching}
+                                    onClick={() => setPage(p => Math.max(1, p - 1))}
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                                >
+                                    <ArrowIcon dir="l" />
+                                </button>
+                                <span className="min-w-[78px] text-center text-[11px] font-bold text-stone-700">
+                                    {rangeFrom ? `${rangeFrom}–${rangeTo}` : '—'}
+                                    <span className="font-medium text-stone-400"> · p{page}</span>
+                                </span>
+                                <button
+                                    type="button"
+                                    aria-label="Next page"
+                                    disabled={!hasNext || isFetching}
+                                    onClick={() => setPage(p => p + 1)}
+                                    className="flex h-7 w-7 items-center justify-center rounded-lg border border-stone-200 text-stone-600 hover:bg-stone-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                                >
+                                    <ArrowIcon dir="r" />
+                                </button>
+                            </div>
+                        </div>
+                    )}
+                </aside>
             )}
 
             {/* ══════════ REVIEW — one draft per customer ══════════ */}
@@ -678,8 +937,8 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
                 </div>
             )}
 
-            {/* ══════════ BOTTOM BAR ══════════ */}
-            <div className="flex-shrink-0 bg-white border-t border-stone-200 px-3 pt-2.5 pb-3 flex flex-col gap-2">
+            {/* ══════════ BOTTOM BAR (right pane on desktop while composing) ══════════ */}
+            <div className={`flex-shrink-0 bg-white border-t border-stone-200 px-3 pt-2.5 pb-3 flex flex-col gap-2 ${step === 'compose' ? 'lg:flex-1 lg:min-w-0 lg:border-t-0 lg:justify-end lg:overflow-y-auto lg:px-5 lg:pb-5' : ''}`}>
 
                 {step === 'compose' && (
                     <>
@@ -744,7 +1003,7 @@ const FollowupAgentWorkspace = ({ onClose }: Props) => {
                                 onKeyDown={handleKeyDown}
                                 disabled={selectedIds.length === 0 || isPreviewing}
                                 placeholder={selectedIds.length === 0
-                                    ? 'Select customers above to begin...'
+                                    ? 'Select customers to begin...'
                                     : 'What happened on the call? e.g. "customer liked it, send details on email"'}
                                 className="w-full min-h-[44px] max-h-[120px] px-3 pt-2.5 pb-9 bg-transparent border-none outline-none resize-none text-[13px] text-stone-800 placeholder-stone-400 leading-snug"
                             />

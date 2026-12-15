@@ -1,10 +1,37 @@
 "use client"
 import { formatDateDMY } from '@/app/utils/formatDateDMY'
-import { getCustomer } from '@/store/customer'
+import { getFilteredCustomer } from '@/store/customer'
 import { runWebhookAgent } from '@/store/aiagent/aiagent' // your provided fetch function
-import React, { useEffect, useRef, useState, useMemo } from 'react'
+import React, { useEffect, useRef, useState } from 'react'
 
-const PAGE_SIZE = 20
+// =====================================================================
+// CUSTOMER LIST PAGINATION
+// =====================================================================
+const PAGE_SIZE_OPTIONS = [10, 20, 50, 100]   // "Rows" dropdown
+const DEFAULT_PAGE_SIZE = 20                  // sent as `Limit`
+const SEARCH_DEBOUNCE_MS = 400                // wait after typing before calling the API
+
+const SEARCH_FIELDS = ['All', 'Name', 'Email', 'Campaign', 'Type', 'Phone'] as const
+type SearchFieldType = typeof SEARCH_FIELDS[number]
+
+// Filters supported by GET /customer. Each key is the query param name.
+const FILTER_FIELDS: { key: string; label: string; options?: string[] }[] = [
+    { key: 'Campaign', label: 'Campaign' },
+    { key: 'CustomerType', label: 'Customer type' },
+    { key: 'LeadTemperature', label: 'Lead temperature', options: ['hot', 'warm', 'cold'] },
+    { key: 'LeadType', label: 'Lead type' },
+    { key: 'StatusType', label: 'Status' },
+    { key: 'City', label: 'City' },
+    { key: 'Location', label: 'Location' },
+    { key: 'User', label: 'Assigned to' },
+]
+const EMPTY_FILTERS = {
+    Campaign: '', CustomerType: '', LeadTemperature: '', LeadType: '', StatusType: '',
+    City: '', Location: '', User: '',
+    StartDate: '', EndDate: '',
+    favouritesOnly: false,
+}
+type CustomerFilters = typeof EMPTY_FILTERS
 
 /* ── palette ──────────────────────────────────────────────────────────────
    Two accent families do two different jobs in this UI:
@@ -106,6 +133,20 @@ const LayersIcon = () => (
 const ListRowsIcon = () => (
     <svg className="w-3 h-3" fill="none" stroke="currentColor" viewBox="0 0 24 24">
         <path strokeLinecap="round" strokeWidth={1.8} d="M8 6h13M8 12h13M8 18h13M3 6h.01M3 12h.01M3 18h.01" />
+    </svg>
+)
+const FilterIcon = () => (
+    <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 6h8m4 0h4M4 12h2m4 0h10M4 18h10m4 0h2" />
+        <circle cx="14" cy="6" r="2" strokeWidth={2} />
+        <circle cx="8" cy="12" r="2" strokeWidth={2} />
+        <circle cx="16" cy="18" r="2" strokeWidth={2} />
+    </svg>
+)
+const ChevronIcon = ({ dir }: { dir: 'l' | 'r' }) => (
+    <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+        <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2}
+            d={dir === 'l' ? 'M15 19l-7-7 7-7' : 'M9 5l7 7-7 7'} />
     </svg>
 )
 
@@ -471,6 +512,7 @@ const WebhookAgentWorkspace = ({
         promptRole?: string | null
     }
 }) => {
+    // Rows of the CURRENT page only
     const [customers, setCustomers] = useState<any[]>([])
     const [selectedId, setSelectedId] = useState<string | null>(null)
     const [useCustomerContext, setUseCustomerContext] = useState(true)
@@ -478,11 +520,25 @@ const WebhookAgentWorkspace = ({
     const [messages, setMessages] = useState<any[]>([])
     const [isLoading, setIsLoading] = useState(false)
     const [searchQuery, setSearchQuery] = useState('')
-    const [searchField, setSearchField] = useState<'All' | 'Name' | 'Email' | 'Campaign' | 'Type' | 'Phone'>('All')
+    const [searchField, setSearchField] = useState<SearchFieldType>('All')
     const textareaRef = useRef<HTMLTextAreaElement>(null)
     const messagesEndRef = useRef<HTMLDivElement>(null)
     const [isCustomersLoading, setIsCustomersLoading] = useState(true)
-    const [visibleCount, setVisibleCount] = useState(PAGE_SIZE)
+
+    // Server-side pagination, search & filters
+    const [page, setPage] = useState(1)
+    const [pageSize, setPageSize] = useState(DEFAULT_PAGE_SIZE)
+    const [hasNext, setHasNext] = useState(false)
+    const [debouncedQuery, setDebouncedQuery] = useState('')
+    const [filtersOpen, setFiltersOpen] = useState(false)
+    const [filters, setFilters] = useState<CustomerFilters>(EMPTY_FILTERS)
+    const [appliedFilters, setAppliedFilters] = useState<CustomerFilters>(EMPTY_FILTERS)
+    // Every customer ever loaded, by id, so the selected customer survives page / search / filter changes.
+    const [knownCustomers, setKnownCustomers] = useState<Record<string, any>>({})
+    const genRef = useRef(0)            // bumps per request so stale responses are ignored
+    const lastQueryKeyRef = useRef('')
+    const filterWrapRef = useRef<HTMLDivElement>(null)
+    const listScrollRef = useRef<HTMLDivElement>(null)
 
     // Cycles through short status labels while a request is in flight, so
     // the loading state reads as "the agent is doing something specific"
@@ -513,63 +569,118 @@ const WebhookAgentWorkspace = ({
         }
     }
 
+    // --- PAGINATED CUSTOMER LOADER: GET /customer?Limit=&Skip=&<filters> via getFilteredCustomer ---
+    const buildCustomerParams = (pageNum: number) => {
+        // Ask for ONE extra row: if it comes back there is a next page (the API doesn't expose a total).
+        const params = new URLSearchParams({
+            Limit: String(pageSize + 1),
+            Skip: String((pageNum - 1) * pageSize),
+            sort: 'desc',
+        })
+
+        // Search box
+        if (debouncedQuery) {
+            if (searchField === 'Campaign') params.set('Campaign', debouncedQuery)
+            else if (searchField === 'Type') params.set('CustomerType', debouncedQuery)
+            else if (searchField === 'Phone') params.set('ContactNumber', debouncedQuery)
+            else params.set('Keyword', debouncedQuery) // "All", "Name" and "Email"
+        }
+
+        // Filter panel (overrides the search-chip value for the same param)
+        FILTER_FIELDS.forEach(({ key }) => {
+            const v = String((appliedFilters as any)[key] || '').trim()
+            if (v) params.set(key, v)
+        })
+        // Backend only applies the date range when BOTH dates are present
+        if (appliedFilters.StartDate && appliedFilters.EndDate) {
+            params.set('StartDate', appliedFilters.StartDate)
+            params.set('EndDate', appliedFilters.EndDate)
+        }
+        if (appliedFilters.favouritesOnly) params.set('isFavourite', 'true')
+
+        return params.toString()
+    }
+
+    const fetchCustomerPage = async (pageNum: number) => {
+        const gen = ++genRef.current
+        setIsCustomersLoading(true)
+
+        let res: any = null
+        try {
+            res = await getFilteredCustomer(buildCustomerParams(pageNum))
+        } catch (err) {
+            console.error(err)
+        }
+        if (gen !== genRef.current) return // a newer request replaced this one
+
+        setIsCustomersLoading(false)
+        if (!Array.isArray(res)) {
+            setCustomers([])
+            setHasNext(false)
+            return
+        }
+
+        const rows = res.slice(0, pageSize).map(mapCustomer)
+        setHasNext(res.length > pageSize)
+        setCustomers(rows)
+        setKnownCustomers(prev => {
+            const next = { ...prev }
+            rows.forEach((c: any) => { next[String(c._id)] = c })
+            return next
+        })
+        listScrollRef.current?.scrollTo({ top: 0 })
+    }
+
+    // Debounce the search box and the filter panel
+    useEffect(() => {
+        const t = setTimeout(() => setDebouncedQuery(searchQuery.trim()), SEARCH_DEBOUNCE_MS)
+        return () => clearTimeout(t)
+    }, [searchQuery])
+
+    useEffect(() => {
+        const t = setTimeout(() => setAppliedFilters(filters), SEARCH_DEBOUNCE_MS)
+        return () => clearTimeout(t)
+    }, [filters])
+
+    // Fetch whenever the page, page size, search or filters change (and when the workspace opens).
+    // Any change other than the page number sends you back to page 1 first.
+    const queryKey = `${debouncedQuery}|${debouncedQuery ? searchField : ''}|${JSON.stringify(appliedFilters)}|${pageSize}`
     useEffect(() => {
         if (!isOpen) return
-        const fetchCustomers = async () => {
-            setIsCustomersLoading(true)
-            try {
-                const res: any = await getCustomer()
-                if (res) setCustomers(res.map(mapCustomer))
-            } catch (err) {
-                console.error(err)
-            } finally {
-                setIsCustomersLoading(false)
+        if (lastQueryKeyRef.current !== queryKey) {
+            lastQueryKeyRef.current = queryKey
+            if (page !== 1) {
+                setPage(1) // this effect runs again with page 1 and fetches
+                return
             }
         }
-        fetchCustomers()
-    }, [isOpen])
+        fetchCustomerPage(page)
+        // eslint-disable-next-line react-hooks/exhaustive-deps
+    }, [queryKey, page, isOpen])
+
+    // Close the filter dropdown on outside click / Esc
+    useEffect(() => {
+        if (!filtersOpen) return
+        const out = (e: MouseEvent) => { if (!filterWrapRef.current?.contains(e.target as Node)) setFiltersOpen(false) }
+        const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setFiltersOpen(false) }
+        document.addEventListener('mousedown', out)
+        document.addEventListener('keydown', esc)
+        return () => { document.removeEventListener('mousedown', out); document.removeEventListener('keydown', esc) }
+    }, [filtersOpen])
 
     useEffect(() => {
         messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' })
     }, [messages, isLoading])
 
-    // Reset pagination whenever the search narrows/widens the result set
-    useEffect(() => { setVisibleCount(PAGE_SIZE) }, [searchQuery, searchField])
+    const activeFilterCount =
+        FILTER_FIELDS.filter(({ key }) => String((filters as any)[key] || '').trim()).length +
+        (filters.StartDate && filters.EndDate ? 1 : 0) +
+        (filters.favouritesOnly ? 1 : 0)
+    const rangeFrom = customers.length ? (page - 1) * pageSize + 1 : 0
+    const rangeTo = (page - 1) * pageSize + customers.length
 
-    const SEARCH_FIELDS = ['All', 'Name', 'Email', 'Campaign', 'Type', 'Phone'] as const
-
-    const filteredCustomers = useMemo(() => {
-        if (!searchQuery.trim()) return customers
-        const q = searchQuery.toLowerCase()
-        return customers.filter((c: any) => {
-            if (searchField === 'All') {
-                return (
-                    c.Name?.toLowerCase().includes(q) ||
-                    c.Email?.toLowerCase().includes(q) ||
-                    c.Campaign?.toLowerCase().includes(q) ||
-                    c.Type?.toLowerCase().includes(q) ||
-                    c.ContactNumber?.includes(q)
-                )
-            }
-            const fieldMap: Record<string, string> = {
-                Name: c.Name, Email: c.Email, Campaign: c.Campaign,
-                Type: c.Type, Phone: c.ContactNumber,
-            }
-            return fieldMap[searchField]?.toLowerCase().includes(q)
-        })
-    }, [customers, searchQuery, searchField])
-
-    // Only ever mount `visibleCount` rows — this is what keeps the list
-    // smooth. Rendering the full array (avatars + badges + hover handlers
-    // per row) for large customer lists is what was causing the jank.
-    const visibleCustomers = useMemo(
-        () => filteredCustomers.slice(0, visibleCount),
-        [filteredCustomers, visibleCount]
-    )
-    const hasMoreCustomers = visibleCount < filteredCustomers.length
-    const remainingCustomers = filteredCustomers.length - visibleCount
-
-    const selectedCustomer = customers.find((c: any) => c._id === selectedId)
+    // Read from knownCustomers so the selection survives page / search / filter changes
+    const selectedCustomer = selectedId ? knownCustomers[String(selectedId)] : undefined
 
     const autoResize = () => {
         const el = textareaRef.current
@@ -676,46 +787,60 @@ const WebhookAgentWorkspace = ({
 
                 {useCustomerContext ? (
                     <>
-                        <div className="px-4 pt-2 pb-3 flex-shrink-0">
-                            <div className="flex items-center gap-2 mb-3">
-                                <div className="w-6 h-6 rounded-lg flex items-center justify-center"
-                                    style={{ background: C.skySoft, color: C.sky }}>
-                                    <UserIcon />
+                        <div
+                            ref={filterWrapRef}
+                            className="relative px-3 pt-2 pb-3 flex-shrink-0 border-b"
+                            style={{ borderColor: C.hair }}
+                        >
+                            {/* Row 1: search + filter */}
+                            <div className="flex items-center gap-2">
+                                <div className="relative flex-1 min-w-0">
+                                    <div className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: C.mute }}>
+                                        <SearchIcon />
+                                    </div>
+                                    <input
+                                        type="text"
+                                        placeholder="Search customers…"
+                                        value={searchQuery}
+                                        onChange={e => setSearchQuery(e.target.value)}
+                                        className="w-full h-9 pl-8 pr-7 rounded-xl text-[11.5px] outline-none border transition-all duration-150"
+                                        style={{ background: C.canvas, borderColor: C.line, color: C.body }}
+                                    />
+                                    {searchQuery && (
+                                        <button onClick={() => setSearchQuery('')}
+                                            className="absolute right-2.5 top-1/2 -translate-y-1/2"
+                                            style={{ color: C.faint }}>
+                                            <ClearIcon />
+                                        </button>
+                                    )}
                                 </div>
-                                <span className="text-[11px] font-semibold tracking-wide uppercase" style={{ color: '#64748b' }}>
-                                    Customers
-                                </span>
-                                <span className="ml-auto text-[10px] font-semibold px-1.5 py-0.5 rounded-md"
-                                    style={{ background: C.hair, color: C.mute }}>
-                                    {filteredCustomers.length}
-                                </span>
+
+                                <button
+                                    type="button"
+                                    title="Filters"
+                                    aria-label="Filters"
+                                    aria-expanded={filtersOpen}
+                                    onClick={() => setFiltersOpen(v => !v)}
+                                    className="relative flex h-9 w-9 flex-shrink-0 items-center justify-center rounded-xl border transition cursor-pointer"
+                                    style={filtersOpen || activeFilterCount
+                                        ? { borderColor: '#7dd3fc', background: C.skySoft, color: C.sky }
+                                        : { borderColor: C.line, background: C.card, color: C.mute }}
+                                >
+                                    <FilterIcon />
+                                    {activeFilterCount > 0 && (
+                                        <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full px-1 text-[9px] font-bold text-white"
+                                            style={{ background: C.sky }}>
+                                            {activeFilterCount}
+                                        </span>
+                                    )}
+                                </button>
                             </div>
 
-                            <div className="relative mb-2">
-                                <div className="absolute left-2.5 top-1/2 -translate-y-1/2" style={{ color: C.mute }}>
-                                    <SearchIcon />
-                                </div>
-                                <input
-                                    type="text"
-                                    placeholder="Search customers…"
-                                    value={searchQuery}
-                                    onChange={e => setSearchQuery(e.target.value)}
-                                    className="w-full pl-8 pr-7 py-2 rounded-xl text-[11.5px] outline-none border transition-all duration-150"
-                                    style={{ background: C.canvas, borderColor: C.line, color: C.body }}
-                                />
-                                {searchQuery && (
-                                    <button onClick={() => setSearchQuery('')}
-                                        className="absolute right-2.5 top-1/2 -translate-y-1/2"
-                                        style={{ color: C.faint }}>
-                                        <ClearIcon />
-                                    </button>
-                                )}
-                            </div>
-
-                            <div className="flex items-center gap-1 flex-wrap">
+                            {/* Row 2: search-in chips (single line) */}
+                            <div className="mt-2 flex items-center gap-1 overflow-x-auto [&::-webkit-scrollbar]:hidden [-ms-overflow-style:none] [scrollbar-width:none]">
                                 {SEARCH_FIELDS.map(f => (
-                                    <button key={f} onClick={() => setSearchField(f as any)}
-                                        className="text-[9.5px] font-semibold px-2 py-0.5 rounded-full transition-all duration-150"
+                                    <button key={f} onClick={() => setSearchField(f)}
+                                        className="flex-shrink-0 whitespace-nowrap text-[9.5px] font-semibold px-2 py-0.5 rounded-full transition-all duration-150"
                                         style={searchField === f
                                             ? { background: C.sky, color: '#ffffff' }
                                             : { background: C.hair, color: C.mute }
@@ -724,9 +849,93 @@ const WebhookAgentWorkspace = ({
                                     </button>
                                 ))}
                             </div>
+
+                            {/* Filter panel: opens to the RIGHT of the sidebar on desktop (never covers the list);
+                                on mobile it drops down under the search row */}
+                            {filtersOpen && (
+                                <div className="absolute left-3 right-3 top-full z-30 mt-1.5 overflow-hidden rounded-2xl border border-slate-200 bg-white shadow-xl lg:left-full lg:right-auto lg:top-3 lg:mt-0 lg:ml-3 lg:w-80">
+                                    <div className="flex items-center justify-between border-b border-slate-100 px-3.5 py-2.5">
+                                        <span className="text-xs font-extrabold text-slate-900">Filters</span>
+                                        {activeFilterCount > 0 && (
+                                            <button
+                                                type="button"
+                                                onClick={() => setFilters(EMPTY_FILTERS)}
+                                                className="text-[11px] font-semibold text-slate-400 hover:text-slate-700 cursor-pointer"
+                                            >
+                                                Clear all
+                                            </button>
+                                        )}
+                                    </div>
+
+                                    <div className="grid grid-cols-2 gap-2.5 p-3.5 max-h-[min(50vh,22rem)] overflow-y-auto lg:max-h-[min(65vh,28rem)]">
+                                        {FILTER_FIELDS.map(({ key, label, options }) => (
+                                            <label key={key} className="min-w-0">
+                                                <span className="mb-0.5 block text-[10px] font-bold text-slate-500">{label}</span>
+                                                {options ? (
+                                                    <select
+                                                        value={(filters as any)[key]}
+                                                        onChange={e => setFilters(f => ({ ...f, [key]: e.target.value }))}
+                                                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-sky-500 capitalize"
+                                                    >
+                                                        <option value="">Any</option>
+                                                        {options.map(o => (
+                                                            <option key={o} value={o}>{o}</option>
+                                                        ))}
+                                                    </select>
+                                                ) : (
+                                                    <input
+                                                        value={(filters as any)[key]}
+                                                        onChange={e => setFilters(f => ({ ...f, [key]: e.target.value }))}
+                                                        placeholder="Any"
+                                                        className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-sky-500"
+                                                    />
+                                                )}
+                                            </label>
+                                        ))}
+                                        <label className="min-w-0">
+                                            <span className="mb-0.5 block text-[10px] font-bold text-slate-500">From date</span>
+                                            <input
+                                                type="date"
+                                                value={filters.StartDate}
+                                                onChange={e => setFilters(f => ({ ...f, StartDate: e.target.value }))}
+                                                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-sky-500"
+                                            />
+                                        </label>
+                                        <label className="min-w-0">
+                                            <span className="mb-0.5 block text-[10px] font-bold text-slate-500">To date</span>
+                                            <input
+                                                type="date"
+                                                value={filters.EndDate}
+                                                onChange={e => setFilters(f => ({ ...f, EndDate: e.target.value }))}
+                                                className="w-full rounded-lg border border-slate-200 bg-white px-2 py-1.5 text-xs text-slate-800 outline-none focus:border-sky-500"
+                                            />
+                                        </label>
+                                        <label className="col-span-2 flex items-center gap-2 text-xs font-semibold text-slate-600 cursor-pointer">
+                                            <input
+                                                type="checkbox"
+                                                checked={filters.favouritesOnly}
+                                                onChange={e => setFilters(f => ({ ...f, favouritesOnly: e.target.checked }))}
+                                                className="h-3.5 w-3.5 accent-sky-600"
+                                            />
+                                            Favourites only
+                                        </label>
+                                    </div>
+
+                                    <div className="flex justify-end border-t border-slate-100 px-3.5 py-2.5">
+                                        <button
+                                            type="button"
+                                            onClick={() => setFiltersOpen(false)}
+                                            className="rounded-lg px-3.5 py-1.5 text-xs font-bold text-white cursor-pointer"
+                                            style={{ background: C.sky }}
+                                        >
+                                            Done
+                                        </button>
+                                    </div>
+                                </div>
+                            )}
                         </div>
 
-                        <div className="flex-1 overflow-y-auto" style={{ scrollbarWidth: 'thin', scrollbarColor: '#e2e8f0 transparent' }}>
+                        <div ref={listScrollRef} className="flex-1 min-h-0 overflow-y-auto" style={{ scrollbarWidth: 'thin', scrollbarColor: '#e2e8f0 transparent' }}>
                             {isCustomersLoading ? (
                                 <div className="flex flex-col gap-3 px-4 py-4">
                                     {[1, 2, 3, 4, 5].map(i => (
@@ -739,7 +948,7 @@ const WebhookAgentWorkspace = ({
                                         </div>
                                     ))}
                                 </div>
-                            ) : filteredCustomers.length === 0 ? (
+                            ) : customers.length === 0 ? (
                                 <div className="flex flex-col items-center justify-center py-10 px-4 text-center">
                                     <div className="w-8 h-8 rounded-xl flex items-center justify-center mb-2"
                                         style={{ background: C.hair, color: C.faint }}>
@@ -748,58 +957,91 @@ const WebhookAgentWorkspace = ({
                                     <p className="text-[11px] font-medium" style={{ color: C.mute }}>No customers found</p>
                                 </div>
                             ) : (
-                                <>
-                                    {visibleCustomers.map((c: any) => {
-                                        const isSelected = selectedId === c._id
-                                        return (
-                                            <button
-                                                key={c._id}
-                                                onClick={() => { setSelectedId(c._id); setMessages([]) }}
-                                                className="w-full text-left px-4 py-3 transition-all duration-150 border-b"
-                                                style={{
-                                                    borderColor: C.hair,
-                                                    background: isSelected ? 'rgba(2,132,199,0.05)' : 'transparent',
-                                                    borderLeft: isSelected ? '2px solid #0284c7' : '2px solid transparent',
-                                                }}
-                                            >
-                                                <div className="flex items-start gap-2.5">
-                                                    <Avatar name={c.Name} />
-                                                    <div className="flex-1 min-w-0">
-                                                        <p className="text-[12px] font-semibold truncate" style={{ color: isSelected ? C.sky : '#1e293b' }}>
-                                                            {c.Name || '—'}
-                                                        </p>
-                                                        <p className="text-[10.5px] truncate mt-0.5" style={{ color: C.mute }}>
-                                                            {c.ContactNumber || c.Email || '—'}
-                                                        </p>
-                                                        <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
-                                                            {c.Campaign && (
-                                                                <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-md"
-                                                                    style={{ background: '#f0f9ff', color: '#0369a1' }}>{c.Campaign}</span>
-                                                            )}
-                                                            {c.Type && (
-                                                                <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-md"
-                                                                    style={{ background: C.goodBg, color: C.goodFg }}>{c.Type}</span>
-                                                            )}
-                                                        </div>
+                                customers.map((c: any) => {
+                                    const isSelected = selectedId === c._id
+                                    return (
+                                        <button
+                                            key={c._id}
+                                            onClick={() => { setSelectedId(c._id); setMessages([]) }}
+                                            className="w-full text-left px-4 py-3 transition-all duration-150 border-b"
+                                            style={{
+                                                borderColor: C.hair,
+                                                background: isSelected ? 'rgba(2,132,199,0.05)' : 'transparent',
+                                                borderLeft: isSelected ? '2px solid #0284c7' : '2px solid transparent',
+                                            }}
+                                        >
+                                            <div className="flex items-start gap-2.5">
+                                                <Avatar name={c.Name} />
+                                                <div className="flex-1 min-w-0">
+                                                    <p className="text-[12px] font-semibold truncate" style={{ color: isSelected ? C.sky : '#1e293b' }}>
+                                                        {c.Name || '—'}
+                                                    </p>
+                                                    <p className="text-[10.5px] truncate mt-0.5" style={{ color: C.mute }}>
+                                                        {c.ContactNumber || c.Email || '—'}
+                                                    </p>
+                                                    <div className="flex items-center gap-1.5 mt-1.5 flex-wrap">
+                                                        {c.Campaign && (
+                                                            <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-md"
+                                                                style={{ background: '#f0f9ff', color: '#0369a1' }}>{c.Campaign}</span>
+                                                        )}
+                                                        {c.Type && (
+                                                            <span className="text-[9px] font-medium px-1.5 py-0.5 rounded-md"
+                                                                style={{ background: C.goodBg, color: C.goodFg }}>{c.Type}</span>
+                                                        )}
                                                     </div>
                                                 </div>
-                                            </button>
-                                        )
-                                    })}
-
-                                    {hasMoreCustomers && (
-                                        <button
-                                            onClick={() => setVisibleCount(v => v + PAGE_SIZE)}
-                                            className="w-full py-3 text-[11.5px] font-medium border-t transition-colors"
-                                            style={{ borderColor: C.hair, color: C.mute, background: 'transparent' }}
-                                        >
-                                            Load {Math.min(PAGE_SIZE, remainingCustomers)} more
-                                            <span style={{ color: C.faint }}> ({remainingCustomers} remaining)</span>
+                                            </div>
                                         </button>
-                                    )}
-                                </>
+                                    )
+                                })
                             )}
                         </div>
+
+                        {/* Pagination */}
+                        {(customers.length > 0 || page > 1) && (
+                            <div className="flex-shrink-0 flex items-center justify-between gap-2 border-t px-3 py-2.5"
+                                style={{ borderColor: C.line, background: C.card }}>
+                                <label className="flex items-center gap-1.5 text-[11px] font-semibold" style={{ color: C.mute }}>
+                                    Rows
+                                    <select
+                                        value={pageSize}
+                                        onChange={e => setPageSize(Number(e.target.value))}
+                                        className="rounded-lg border bg-white px-1.5 py-1 text-[11px] font-bold outline-none cursor-pointer"
+                                        style={{ borderColor: C.line, color: C.body }}
+                                    >
+                                        {PAGE_SIZE_OPTIONS.map(n => (
+                                            <option key={n} value={n}>{n}</option>
+                                        ))}
+                                    </select>
+                                </label>
+                                <div className="flex items-center gap-1">
+                                    <button
+                                        type="button"
+                                        aria-label="Previous page"
+                                        disabled={page === 1 || isCustomersLoading}
+                                        onClick={() => setPage(p => Math.max(1, p - 1))}
+                                        className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-slate-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                                        style={{ borderColor: C.line, color: C.body }}
+                                    >
+                                        <ChevronIcon dir="l" />
+                                    </button>
+                                    <span className="min-w-[78px] text-center text-[11px] font-bold" style={{ color: C.body }}>
+                                        {rangeFrom ? `${rangeFrom}–${rangeTo}` : '—'}
+                                        <span className="font-medium" style={{ color: C.mute }}> · p{page}</span>
+                                    </span>
+                                    <button
+                                        type="button"
+                                        aria-label="Next page"
+                                        disabled={!hasNext || isCustomersLoading}
+                                        onClick={() => setPage(p => p + 1)}
+                                        className="flex h-7 w-7 items-center justify-center rounded-lg border hover:bg-slate-50 disabled:opacity-40 disabled:cursor-default cursor-pointer"
+                                        style={{ borderColor: C.line, color: C.body }}
+                                    >
+                                        <ChevronIcon dir="r" />
+                                    </button>
+                                </div>
+                            </div>
+                        )}
                     </>
                 ) : (
                     /* ── General-request mode: no customer list needed ── */
