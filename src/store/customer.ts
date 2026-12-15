@@ -90,6 +90,19 @@ export const getFollowupChartStats = async () => {
   }
 }
 
+export const getFollowupStatusStats = async () => {
+  try {
+    const response = await fetch(API_ROUTES.CUSTOMER.FOLLOWUP_STATUS_STATS, { credentials: "include" });
+    if (!response.ok) throw new Error(`HTTP error! status: ${response.status}`);
+    const data = await response.json();
+    return data;
+  }
+  catch (error) {
+    console.log("SERVER ERROR: ", error);
+    return null;
+  }
+}
+
 export const getCustomerLocationStats = async () => {
   try {
     const response = await fetch(API_ROUTES.CUSTOMER.LOCATION_STATS, { credentials: "include" });

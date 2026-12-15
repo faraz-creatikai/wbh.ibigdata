@@ -2,7 +2,7 @@
 
 import React, { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import { getSocket, initSocket } from "@/socket/socket";
-import { getCustomer } from "@/store/customer"; // Adjust import to your CRM logic
+import { getFilteredCustomer } from "@/store/customer"; // ← paginated / filtered fetch
 import MetaWhatsAppTemplatePicker from "@/app/component/whatsapp/meta/MetaWhatsappTemplatePicker";
 import { API_ROUTES } from "@/constants/ApiRoute";
 
@@ -10,41 +10,120 @@ type Msg = { id: string; phoneKey: string; waId: string; fromMe: boolean; type: 
 type ChatSummary = { phoneKey: string; body: string; type: string; fromMe: boolean; timestamp: string; unread: number; };
 type Cust = { id: string; name: string; phone: string; key: string; };
 
+// Customers requested per API call (maps to the `Limit` query param)
+const PAGE_SIZE = 50;
+// If fewer than this many *conversations* are visible, keep pulling pages automatically
+// (most CRM customers have no WhatsApp chat, so a page can contain few/no matches)
+const MIN_VISIBLE = 15;
+// Distance from the bottom of the sidebar (px) that triggers the next page
+const SCROLL_THRESHOLD = 120;
+
 const fmt = (iso: string) => {
     const d = new Date(iso);
     const t = d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
     return d.toDateString() === new Date().toDateString() ? t : `${d.toLocaleDateString([], { day: '2-digit', month: 'short' })}, ${t}`;
 };
 
+const mapCustomer = (c: any): Cust => ({
+    id: c._id ?? c.id,
+    name: c.customerName || c.Name || "Unknown",
+    phone: c.ContactNumber || "",
+    key: String(c.ContactNumber || "").replace(/\D/g, "").slice(-10),
+});
+
 export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
+    // Customers for the CURRENT query, in loaded order (paginated)
     const [customers, setCustomers] = useState<Cust[]>([]);
+    // Every customer ever loaded, by phone key — keeps the chat header / template send working
+    // even after the search changes and the customer drops out of `customers`
+    const [knownCustomers, setKnownCustomers] = useState<Record<string, Cust>>({});
+
     const [chats, setChats] = useState<Record<string, ChatSummary>>({});
+    const [chatsReady, setChatsReady] = useState(false);
     const [activeKey, setActiveKey] = useState<string | null>(null);
     const [messages, setMessages] = useState<Msg[]>([]);
     const [search, setSearch] = useState("");
+    const [debouncedSearch, setDebouncedSearch] = useState("");
     const [text, setText] = useState("");
     const [sending, setSending] = useState(false);
     const [showTemplatePicker, setShowTemplatePicker] = useState(false);
+
+    // Pagination state
+    const [loadingCustomers, setLoadingCustomers] = useState(false);
+    const [hasMore, setHasMore] = useState(true);
 
     const activeRef = useRef<string | null>(null);
     const scrollRef = useRef<HTMLDivElement>(null);
     const nearBottomRef = useRef(true);
 
-    // 1. Initial Data Load
-    useEffect(() => {
-        const loadInitialData = async () => {
-            try {
-                // Fetch Customers from CRM
-                const res: any = await getCustomer();
-                const mappedCustomers = (res || []).map((c: any) => ({
-                    id: c._id ?? c.id,
-                    name: c.customerName || c.Name || "Unknown",
-                    phone: c.ContactNumber || "",
-                    key: String(c.ContactNumber || "").replace(/\D/g, "").slice(-10),
-                })).filter((c: Cust) => c.key);
-                setCustomers(mappedCustomers);
+    const skipRef = useRef(0);
+    const loadingRef = useRef(false);
+    const hasMoreRef = useRef(true);
+    const genRef = useRef(0); // bumps on every reset → ignores stale responses
 
-                // Fetch Meta Inbox Summary
+    // ------------------------------------------------------------
+    // Paginated customer loader
+    // ------------------------------------------------------------
+    const fetchPage = useCallback(async (reset: boolean, keyword: string) => {
+        if (!reset && (loadingRef.current || !hasMoreRef.current)) return;
+
+        let gen = genRef.current;
+        if (reset) {
+            gen = ++genRef.current;
+            skipRef.current = 0;
+            hasMoreRef.current = true;
+            setHasMore(true);
+            setCustomers([]);
+        }
+
+        loadingRef.current = true;
+        setLoadingCustomers(true);
+
+        const params = new URLSearchParams({
+            Limit: String(PAGE_SIZE),
+            Skip: String(skipRef.current),
+            sort: "desc",
+        });
+        if (keyword) params.set("Keyword", keyword);
+
+        const res: any = await getFilteredCustomer(params.toString());
+
+        if (gen !== genRef.current) return; // a newer search replaced this request
+
+        if (!Array.isArray(res)) {
+            // request failed → stop auto-paging so we don't loop on errors
+            hasMoreRef.current = false;
+            setHasMore(false);
+            loadingRef.current = false;
+            setLoadingCustomers(false);
+            return;
+        }
+
+        const mapped = res.map(mapCustomer).filter((c: Cust) => c.key);
+
+        skipRef.current += res.length; // advance by RAW rows returned, not by the filtered count
+        const more = res.length === PAGE_SIZE;
+        hasMoreRef.current = more;
+        setHasMore(more);
+
+        setCustomers((prev) => {
+            const seen = new Set(prev.map((c) => c.id));
+            return [...prev, ...mapped.filter((c: Cust) => !seen.has(c.id))];
+        });
+        setKnownCustomers((prev) => {
+            const next = { ...prev };
+            mapped.forEach((c: Cust) => { next[c.key] = c; });
+            return next;
+        });
+
+        loadingRef.current = false;
+        setLoadingCustomers(false);
+    }, []);
+
+    // 1. Chat summary (which phone numbers have conversations)
+    useEffect(() => {
+        const loadSummary = async () => {
+            try {
                 const sumRes = await fetch(API_ROUTES.SOCIALMEDIA.WHATSAPP.META_INBOX_SUMMARY, { credentials: "include" });
                 const sumData = await sumRes.json();
 
@@ -52,13 +131,26 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
                 sumData.chats?.forEach((c: ChatSummary) => { chatMap[c.phoneKey] = c; });
                 setChats(chatMap);
             } catch (err) {
-                console.error("Failed to load inbox data", err);
+                console.error("Failed to load inbox summary", err);
+            } finally {
+                setChatsReady(true);
             }
         };
-        loadInitialData();
+        loadSummary();
     }, []);
 
-    // 2. Real-Time Socket Connection
+    // 2. Debounce the search box → server-side `Keyword` filter
+    useEffect(() => {
+        const t = setTimeout(() => setDebouncedSearch(search.trim()), 400);
+        return () => clearTimeout(t);
+    }, [search]);
+
+    // 3. (Re)load page 1 whenever the search term changes (also runs on mount)
+    useEffect(() => {
+        fetchPage(true, debouncedSearch);
+    }, [debouncedSearch, fetchPage]);
+
+    // 4. Real-Time Socket Connection
     useEffect(() => {
         if (!adminId) return;
         const socket = getSocket() ?? initSocket(adminId);
@@ -98,7 +190,7 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
         };
     }, [adminId]);
 
-    // 3. Auto-Scroll Chat
+    // 5. Auto-Scroll Chat
     useLayoutEffect(() => {
         const el = scrollRef.current;
         if (!el) return;
@@ -107,7 +199,29 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
         }
     }, [messages]);
 
-    // 4. Interaction Handlers
+    // Derived State: only customers that actually have a conversation, newest first
+    const list = useMemo(() => {
+        return customers
+            .filter((c) => chats[c.key])
+            .sort((a, b) => (chats[b.key]?.timestamp || "").localeCompare(chats[a.key]?.timestamp || ""));
+    }, [customers, chats]);
+
+    // 6. Keep paging until the sidebar has enough conversations (or the CRM runs out)
+    useEffect(() => {
+        if (chatsReady && !loadingCustomers && hasMore && list.length < MIN_VISIBLE) {
+            fetchPage(false, debouncedSearch);
+        }
+    }, [chatsReady, loadingCustomers, hasMore, list.length, debouncedSearch, fetchPage]);
+
+    // Infinite scroll for the sidebar
+    const onSidebarScroll = (e: React.UIEvent<HTMLDivElement>) => {
+        const el = e.currentTarget;
+        if (el.scrollHeight - el.scrollTop - el.clientHeight < SCROLL_THRESHOLD) {
+            fetchPage(false, debouncedSearch);
+        }
+    };
+
+    // Interaction Handlers
     const openChat = async (key: string) => {
         activeRef.current = key;
         setActiveKey(key);
@@ -130,8 +244,7 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
         setSending(true);
         setText("");
 
-        const activeCust = customers.find((c) => c.key === activeKey);
-        const toPhone = activeCust?.phone || activeKey;
+        const toPhone = knownCustomers[activeKey]?.phone || activeKey;
 
         try {
             const res = await fetch(API_ROUTES.SOCIALMEDIA.WHATSAPP.META_SEND_MESSAGE, {
@@ -183,24 +296,7 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
         }
     };
 
-    // Derived State: Filter and Sort Sidebar
-    const list = useMemo(() => {
-        const q = search.trim().toLowerCase();
-
-        return customers
-            // 1. STRICT FILTER: Only show contacts that exist in the chats summary
-            .filter((c) => chats[c.key])
-            // 2. SEARCH FILTER: Apply the user's search query
-            .filter((c) => !q || c.name.toLowerCase().includes(q) || c.phone.includes(q))
-            // 3. SORT: Most recent messages at the top
-            .sort((a, b) => {
-                const timeA = chats[a.key]?.timestamp || "";
-                const timeB = chats[b.key]?.timestamp || "";
-                return timeB.localeCompare(timeA);
-            });
-    }, [customers, search, chats]);
-
-    const activeCust = customers.find((c) => c.key === activeKey);
+    const activeCust = activeKey ? knownCustomers[activeKey] : undefined;
 
     return (
         <div className="flex h-[600px] w-full bg-white rounded-2xl shadow-sm border border-gray-100 overflow-hidden">
@@ -216,8 +312,8 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
                     />
                 </div>
 
-                <div className="flex-1 overflow-y-auto">
-                    {list.length === 0 ? (
+                <div className="flex-1 overflow-y-auto" onScroll={onSidebarScroll}>
+                    {list.length === 0 && !loadingCustomers ? (
                         <p className="text-center text-sm text-gray-400 mt-10">No conversations found.</p>
                     ) : (
                         list.map((c) => {
@@ -251,6 +347,19 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
                                 </button>
                             );
                         })
+                    )}
+
+                    {/* Pagination footer */}
+                    {loadingCustomers && (
+                        <p className="text-center text-xs text-gray-400 py-3">Loading more…</p>
+                    )}
+                    {!loadingCustomers && hasMore && list.length > 0 && (
+                        <button
+                            onClick={() => fetchPage(false, debouncedSearch)}
+                            className="w-full text-center text-xs text-[#128C7E] hover:underline py-3"
+                        >
+                            Load more
+                        </button>
                     )}
                 </div>
             </div>
@@ -342,13 +451,11 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
             <MetaWhatsAppTemplatePicker
                 isOpen={showTemplatePicker}
                 onClose={() => setShowTemplatePicker(false)}
-
-                // 🛑 UPDATE: Accept templateId from your picker component
                 onSend={async (templateId, templateName) => {
-                    const activeCust = customers.find(c => c.key === activeKey);
-                    if (!activeCust) return;
+                    const cust = activeKey ? knownCustomers[activeKey] : undefined;
+                    if (!cust) return;
 
-                    const formattedPhone = `91${activeCust.key}`;
+                    const formattedPhone = `91${cust.key}`;
 
                     await fetch(API_ROUTES.SOCIALMEDIA.WHATSAPP.META_SEND_TEMPLATE, {
                         method: "POST",
@@ -356,7 +463,7 @@ export default function MetaWhatsAppInbox({ adminId }: { adminId?: string }) {
                         credentials: "include",
                         body: JSON.stringify({
                             toPhone: formattedPhone,
-                            templateId,     // 👈 Now sending the exact CRM Template ID
+                            templateId,
                             templateName
                         })
                     });

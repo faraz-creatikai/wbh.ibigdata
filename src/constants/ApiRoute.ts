@@ -24,6 +24,7 @@ export const API_ROUTES = {
     LEADTEMPERATURE_STATS: `${BASE_URL}/customer/dashboard/lead-temperature-stats`,
     VISITER_CHART_STATS: `${BASE_URL}/customer/dashboard/visiter-chart-stats`,
     FOLLOWUP_CHART_STATS: `${BASE_URL}/customer/dashboard/followup-chart-stats`,
+    FOLLOWUP_STATUS_STATS: `${BASE_URL}/customer/dashboard/followup-status-stats`,
     LOCATION_STATS: `${BASE_URL}/customer/dashboard/customer-location-stats`,
     RADAR_CHART_STATS: `${BASE_URL}/customer/dashboard/radar-chart-stats`,
     GET_ALL: `${BASE_URL}/customer`,
