@@ -24,6 +24,7 @@ import {
   type SelectedCustomers,
 } from "@/store/masters/outreachcampaign/outreachcampaign.interface";
 import { Banner, Icon, ICONS, Pagination, Spinner, btnSecondary, checkboxCls, cx, inputCls, useDebounce } from "./CampaignUi";
+import { LeadBadges, LeadTrackingBar, useLeadTracking } from "./LeadTracking";
 
 interface Props {
   selected: SelectedCustomers;
@@ -213,7 +214,10 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
   );
   const selTotalPages = Math.max(1, Math.ceil(selectedRows.length / limit));
   const curSelPage = Math.min(selPage, selTotalPages);
-  const rows: Row[] = view === "all" ? data.items : selectedRows.slice((curSelPage - 1) * limit, curSelPage * limit);
+
+  const baseRows: Row[] = view === "all" ? data.items : selectedRows.slice((curSelPage - 1) * limit, curSelPage * limit);
+  const lt = useLeadTracking(baseRows.map((r) => r.id));
+  const rows: Row[] = view === "all" ? lt.filter(baseRows) : baseRows; // "Selected" tab always shows everyone
 
   /* ───── filters ───── */
   const setFilter = <K extends keyof CustomerFilters>(key: K, value: CustomerFilters[K]) => {
@@ -274,7 +278,7 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
 
     const next = new Map(selected);
     let added = 0;
-    for (const c of r.data.items) {
+    for (const c of await lt.dropContacted(r.data.items)) {
       if (next.get(c.id) === null) next.set(c.id, c);
       else if (!next.has(c.id)) {
         if (next.size >= max) break;
@@ -297,13 +301,6 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
   };
 
   /* ───── cells ───── */
-/*   const phoneCell = (c: Row) => {
-    if (c.ContactNumber === "Forbidden") return <span className="italic text-slate-400">Hidden</span>;
-    if (!c.ContactNumber) return needsPhone && !c.unknown ? <span className="text-amber-700">No phone</span> : <span className="text-slate-400">—</span>;
-    const cc = c.CountryCode ? `+${c.CountryCode.replace(/^\+/, "")} ` : "";
-    return `${cc}${c.ContactNumber}`;
-  }; */
-
   const phoneCell = (c: Row) => {
     if (c.ContactNumber === "Forbidden") return <span className="italic text-slate-400">Hidden</span>;
     if (!c.ContactNumber) return needsPhone && !c.unknown ? <span className="text-amber-700">No phone</span> : <span className="text-slate-400">—</span>;
@@ -459,12 +456,13 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
         </div>
       )}
 
+      {view === "all" && <LeadTrackingBar lt={lt} />}
       {notice && <Banner tone={notice.tone === "warn" ? "warn" : "info"}>{notice.text}</Banner>}
       {error && view === "all" && <Banner tone="error">{error}</Banner>}
 
       {/* table */}
       <div className={cx("overflow-x-auto rounded-lg border border-slate-200", loading && view === "all" && "opacity-60")} aria-busy={loading}>
-        <table className="w-full min-w-[720px] text-left text-sm">
+        <table className="w-full min-w-[1000px] text-left text-sm">
           <thead className="bg-slate-50 text-xs text-slate-600">
             <tr>
               <th className="w-10 px-3 py-2.5">
@@ -480,7 +478,7 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
                   aria-label={pageAll ? "Unselect everyone on this page" : "Select everyone on this page"}
                 />
               </th>
-              {["Name", "Phone", "Email", "City", "Source campaign"].map((h) => (
+              {["Name", "Phone", "Email", "City", "Source campaign", "Outreach history"].map((h) => (
                 <th key={h} className="px-3 py-2.5 font-medium">
                   {h}
                 </th>
@@ -512,6 +510,9 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
                   <td className="max-w-[220px] truncate px-3 py-2.5 text-slate-700">{emailCell(c)}</td>
                   <td className="px-3 py-2.5 text-slate-700">{c.City || <span className="text-slate-400">—</span>}</td>
                   <td className="px-3 py-2.5 text-slate-700">{c.Campaign || <span className="text-slate-400">—</span>}</td>
+                  <td className="min-w-[240px] px-3 py-2.5">
+                    <LeadBadges lead={lt.leads[c.id]} />
+                  </td>
                 </tr>
               );
             })}
@@ -524,6 +525,13 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
               <Spinner className="h-5 w-5" />
             ) : view === "selected" ? (
               <>Nobody selected yet. Switch to “All customers” and tick the people you want to reach.</>
+            ) : lt.hide.length > 0 && !lt.loading && data.items.length > 0 ? (
+              <>
+                Every customer on this page was already contacted on the selected channels. Go to the next page, or
+                <button type="button" onClick={lt.clearHide} className="cursor-pointer font-medium text-[var(--color-primary-dark)] hover:underline">
+                  show them again
+                </button>
+              </>
             ) : (
               <>
                 No customers match these filters.

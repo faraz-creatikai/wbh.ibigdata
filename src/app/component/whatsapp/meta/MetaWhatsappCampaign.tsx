@@ -6,6 +6,7 @@ import { getFilteredWhatsapp } from "@/store/masters/whatsapp/whatsapp";
 import { getFilteredCustomer } from "@/store/customer";
 import { API_ROUTES } from "@/constants/ApiRoute";
 import MetaWhatsAppTemplatePicker from "./MetaWhatsappTemplatePicker";
+import { LeadBadges, LeadTrackingBar, useLeadTracking } from "@/app/component/outreach/LeadTracking";
 
 type CampaignSession = {
     id: string;
@@ -63,6 +64,7 @@ type CustomerOption = {
     id: string;
     customerName: string;
     ContactNumber?: string;
+    CountryCode?: string;
     City?: string;
     Campaign?: string;
     LeadTemperature?: string;
@@ -108,6 +110,52 @@ const firstImage = (field: any): string | null => {
     }
 };
 
+// Estimated WhatsApp eligibility (syntax check only, not live account verification)
+const getPhoneEligibility = (cc?: string | null, num?: string): "valid" | "invalid" | null => {
+    if (!num || num === "Forbidden") return null;
+    const cleanNum = num.replace(/\D/g, "");
+    if (!cleanNum) return null;
+
+    // Prisma defaults CountryCode to "91" when unset/empty
+    const cleanCc = (cc ?? "").replace(/\D/g, "") || "91";
+
+    // India (+91): exact 10-digit subscriber number starting with 6, 7, 8, or 9
+    if (cleanCc === "91") {
+        return /^[6-9]\d{9}$/.test(cleanNum) ? "valid" : "invalid";
+    }
+
+    // International E.164 (CC + subscriber number): 8 to 15 total digits, subscriber at least 6 digits
+    const totalDigits = cleanCc.length + cleanNum.length;
+    return cleanNum.length >= 6 && totalDigits >= 8 && totalDigits <= 15 ? "valid" : "invalid";
+};
+
+const WhatsAppBadge = ({ status }: { status: "valid" | "invalid" | null }) => {
+    if (status === "valid") {
+        return (
+            <span
+                title="Valid mobile format — potentially on WhatsApp (account not verified)"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700"
+            >
+                <svg className="h-3 w-3 fill-current opacity-85" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.78-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2.01.89 2.15.07.15.12.32.02.51-.1.19-.15.31-.29.48-.15.17-.31.38-.44.51-.15.14-.3.3-.13.59.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.15.46.12.63-.07.17-.2.73-.85.92-1.14.19-.29.39-.24.65-.15.27.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38z" />
+                </svg>
+                WA Likely
+            </span>
+        );
+    }
+    if (status === "invalid") {
+        return (
+            <span
+                title="Landline or invalid mobile syntax — cannot receive WhatsApp"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-700"
+            >
+                Invalid Format
+            </span>
+        );
+    }
+    return null;
+};
+
 const Spinner = ({ className = "h-4 w-4" }: { className?: string }) => (
     <svg className={`animate-spin ${className}`} fill="none" viewBox="0 0 24 24" aria-hidden="true">
         <circle className="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" strokeWidth="4" />
@@ -137,6 +185,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
     const [selectedTemplateId, setSelectedTemplateId] = useState("");
     const [selectedCustomerIds, setSelectedCustomerIds] = useState<Set<string>>(new Set());
     const [isSubmitting, setIsSubmitting] = useState(false);
+    const [wizardStep, setWizardStep] = useState(0);
 
     // --- Customer Pagination & Filter State ---
     const [customers, setCustomers] = useState<CustomerOption[]>([]);
@@ -151,6 +200,10 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
     const [custLimit, setCustLimit] = useState(15);
     const [isLoadingCust, setIsLoadingCust] = useState(false);
     const [hasMoreCust, setHasMoreCust] = useState(false);
+
+    // --- Outreach history tracking (badges + "skip already contacted" filter) ---
+    const lt = useLeadTracking(customers.map((c) => c.id));
+    const shownCustomers = lt.filter(customers);
 
     // --- Template State ---
     const [verifiedTemplates, setVerifiedTemplates] = useState<any[]>([]);
@@ -287,6 +340,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                 id: c.id || c._id,
                 customerName: c.customerName || c.Name || "Unnamed Customer",
                 ContactNumber: c.ContactNumber || "",
+                CountryCode: c.CountryCode || "",
                 City: c.City || "",
                 Campaign: c.Campaign || "",
                 LeadTemperature: c.LeadTemperature || "",
@@ -319,12 +373,12 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
         (v) => v.trim() !== ""
     ).length;
 
-    const allPageSelected = customers.length > 0 && customers.every((c) => selectedCustomerIds.has(c.id));
+    const allPageSelected = shownCustomers.length > 0 && shownCustomers.every((c) => selectedCustomerIds.has(c.id));
 
     const toggleAllOnPage = () => {
         setSelectedCustomerIds((prev) => {
             const next = new Set(prev);
-            customers.forEach((c) => (allPageSelected ? next.delete(c.id) : next.add(c.id)));
+            shownCustomers.forEach((c) => (allPageSelected ? next.delete(c.id) : next.add(c.id)));
             return next;
         });
     };
@@ -336,6 +390,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
         setSelectedCustomerIds(new Set());
         resetCustFilters();
         setShowCustFilters(false);
+        setWizardStep(0);
         loadTemplates();
         setIsCreateModalOpen(true);
     };
@@ -695,6 +750,34 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
     }
 
     // ==========================================
+    // Create dialog: derived step progress (display only)
+    // ==========================================
+    const stepDefs = [
+        {
+            key: "details",
+            title: "Campaign Details",
+            hint: "Name your campaign",
+            done: name.trim() !== "",
+            icon: "M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2M9 2h6v4H9V2zm0 10h6m-6 4h4",
+        },
+        {
+            key: "template",
+            title: "Template",
+            hint: "Pick an approved template",
+            done: !!selectedTemplateId,
+            icon: "M8 10h.01M12 10h.01M16 10h.01M9 16H5a2 2 0 01-2-2V6a2 2 0 012-2h14a2 2 0 012 2v8a2 2 0 01-2 2h-5l-5 5v-5z",
+        },
+        {
+            key: "recipients",
+            title: "Recipients",
+            hint: "Choose who gets it",
+            done: selectedCustomerIds.size > 0,
+            icon: "M17 20h5v-2a3 3 0 00-5.356-1.857M17 20H7m10 0v-2c0-.656-.126-1.283-.356-1.857M7 20H2v-2a3 3 0 015.356-1.857M7 20v-2c0-.656.126-1.283.356-1.857m0 0a5.002 5.002 0 019.288 0M15 7a3 3 0 11-6 0 3 3 0 016 0z",
+        },
+    ];
+    const completedSteps = stepDefs.filter((s) => s.done).length;
+
+    // ==========================================
     // VIEW: MAIN CAMPAIGN LIST
     // ==========================================
     return (
@@ -856,101 +939,292 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
             {/* MODAL: CREATE CAMPAIGN */}
             {/* ========================================== */}
             {isCreateModalOpen && (
-                <div className="fixed inset-0 z-50 bg-black/60 flex items-center justify-center p-4 backdrop-blur-sm">
-                    <div className="bg-white w-full max-w-4xl rounded-2xl shadow-2xl flex flex-col max-h-[90vh]">
-                        <div className="p-6 border-b border-gray-100 flex justify-between items-center shrink-0 bg-gray-50/50 rounded-t-2xl">
-                            <h2 className="text-xl font-bold text-gray-900">Create Bulk Campaign</h2>
-                            <button
-                                onClick={() => setIsCreateModalOpen(false)}
-                                className="text-gray-400 hover:text-gray-800 text-2xl transition-colors cursor-pointer"
-                            >
-                                ×
-                            </button>
+                <div className="fixed inset-0 z-50 bg-slate-900/60 flex items-center justify-center p-1.5 md:p-2 backdrop-blur-sm">
+                    <div className="bg-white w-full max-w-[1700px] h-[98vh] rounded-2xl shadow-2xl flex flex-col overflow-hidden ring-1 ring-black/5">
+                        {/* ---------- Header: title + clickable stepper ---------- */}
+                        <div className="shrink-0 border-b border-gray-200 bg-white">
+                            <div className="flex items-center gap-5 px-5 py-2.5">
+                                <div className="flex shrink-0 items-center gap-3">
+                                    <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-[#128C7E] text-white">
+                                        <svg className="h-[18px] w-[18px]" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                                            <path strokeLinecap="round" strokeLinejoin="round" d="M11 5.882V19.24a1.76 1.76 0 01-3.417.592l-2.147-6.15M18 13a3 3 0 100-6M5.436 13.683A4.001 4.001 0 017 6h1.832c4.1 0 7.625-1.234 9.168-3v14c-1.543-1.766-5.067-3-9.168-3H7a3.988 3.988 0 01-1.564-.317z" />
+                                        </svg>
+                                    </span>
+                                    <h2 className="hidden text-[15px] font-bold text-gray-900 xl:block">Create Bulk Campaign</h2>
+                                </div>
+
+                                {/* Stepper: numbered markers, labels, connector lines that fill as steps complete */}
+                                <nav aria-label="Campaign steps" className="mx-auto flex min-w-0 flex-1 items-center justify-center">
+                                    {stepDefs.map((st, i) => {
+                                        const isCurrent = i === wizardStep;
+                                        const canGo = i <= wizardStep || stepDefs.slice(0, i).every((x) => x.done);
+                                        return (
+                                            <React.Fragment key={st.key}>
+                                                {i > 0 && (
+                                                    <div className="mx-3 h-[3px] w-10 shrink-0 overflow-hidden rounded-full bg-gray-200 sm:w-24 lg:w-40">
+                                                        <div
+                                                            className="h-full rounded-full bg-[#128C7E] transition-all duration-500"
+                                                            style={{ width: stepDefs[i - 1].done ? "100%" : "0%" }}
+                                                        />
+                                                    </div>
+                                                )}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => canGo && setWizardStep(i)}
+                                                    aria-current={isCurrent ? "step" : undefined}
+                                                    aria-disabled={!canGo}
+                                                    title={canGo ? st.title : "Complete the previous step first"}
+                                                    className={`group flex min-w-0 items-center gap-2.5 rounded-full py-1 pl-1 pr-3 text-left transition-colors ${
+                                                        canGo ? "cursor-pointer hover:bg-gray-100" : "cursor-not-allowed opacity-60"
+                                                    } ${isCurrent ? "bg-emerald-50 hover:bg-emerald-50" : ""}`}
+                                                >
+                                                    <span
+                                                        className={`flex h-8 w-8 shrink-0 items-center justify-center rounded-full text-sm font-bold transition-all ${
+                                                            isCurrent
+                                                                ? "bg-[#128C7E] text-white ring-4 ring-[#128C7E]/20"
+                                                                : st.done
+                                                                ? "bg-[#128C7E] text-white"
+                                                                : "border-2 border-gray-300 bg-white text-gray-400"
+                                                        }`}
+                                                    >
+                                                        {st.done && !isCurrent ? (
+                                                            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={3.2}>
+                                                                <path strokeLinecap="round" strokeLinejoin="round" d="M5 13l4 4L19 7" />
+                                                            </svg>
+                                                        ) : (
+                                                            i + 1
+                                                        )}
+                                                    </span>
+                                                    <span className="hidden min-w-0 leading-tight sm:block">
+                                                        <span className={`block truncate text-[13px] font-bold ${isCurrent ? "text-[#0B6E63]" : st.done ? "text-gray-900" : "text-gray-500"}`}>
+                                                            {st.title}
+                                                        </span>
+                                                        <span className="block truncate text-[11px] text-gray-500">
+                                                            {st.key === "recipients" && selectedCustomerIds.size > 0
+                                                                ? `${selectedCustomerIds.size} selected`
+                                                                : st.done
+                                                                ? "Completed"
+                                                                : isCurrent
+                                                                ? "In progress"
+                                                                : "Upcoming"}
+                                                        </span>
+                                                    </span>
+                                                </button>
+                                            </React.Fragment>
+                                        );
+                                    })}
+                                </nav>
+
+                                <button
+                                    onClick={() => setIsCreateModalOpen(false)}
+                                    aria-label="Close"
+                                    className="flex h-9 w-9 shrink-0 cursor-pointer items-center justify-center rounded-full bg-gray-100 text-xl leading-none text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-900"
+                                >
+                                    ×
+                                </button>
+                            </div>
                         </div>
 
-                        <div className="p-6 overflow-y-auto flex-1 flex flex-col md:flex-row gap-8 bg-gray-50/30">
-                            {/* Left Column: Form & Customers */}
-                            <div className="flex-1 space-y-6">
-                                {/* Name */}
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-                                        Campaign Name *
-                                    </label>
-                                    <input
-                                        value={name}
-                                        onChange={(e) => setName(e.target.value)}
-                                        placeholder="e.g. Diwali Sale 2026"
-                                        className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#25D366] focus:ring-2 focus:ring-[#25D366]/20 transition-all shadow-sm"
-                                    />
-                                </div>
-
-                                {/* Template Selection via MetaWhatsAppTemplatePicker */}
-                                <div>
-                                    <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-                                        Template (Meta Verified) *
-                                    </label>
-                                    <button
-                                        type="button"
-                                        onClick={() => setIsTemplatePickerOpen(true)}
-                                        className="w-full flex items-center justify-between bg-white border border-gray-200 hover:border-[#25D366] rounded-xl px-4 py-3 text-sm text-left outline-none focus:border-[#25D366] focus:ring-2 focus:ring-[#25D366]/20 transition-all shadow-sm cursor-pointer"
-                                    >
-                                        {activeTemplate ? (
-                                            <span className="flex items-center gap-2 min-w-0">
-                                                <span className="truncate font-semibold text-gray-900">{activeTemplate.name}</span>
-                                                <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
-                                                    Approved
-                                                </span>
+                        {/* ---------- Body (one panel per step) ---------- */}
+                        <div className="flex-1 min-h-0 overflow-y-auto bg-gray-50 p-2.5">
+                            {/* STEP 1: Details */}
+                            {wizardStep === 0 && (
+                                <div className="mx-auto flex h-full max-w-3xl flex-col justify-center">
+                                    <div className="rounded-3xl border border-gray-200 bg-white p-8 shadow-sm">
+                                        <div className="mb-5 flex items-center gap-3">
+                                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-sm font-black text-[#128C7E]">
+                                                1
                                             </span>
-                                        ) : activeMeta ? (
-                                            <span className="flex items-center gap-2 min-w-0">
-                                                <span className="truncate font-semibold text-gray-900">
-                                                    {activeMeta.name.replace(/_/g, " ")}
-                                                </span>
-                                                <span className="shrink-0 rounded-md bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-700">
-                                                    Meta
-                                                </span>
-                                            </span>
-                                        ) : (
-                                            <span className="text-gray-400 font-medium">
-                                                {templatesLoading ? "Loading templates..." : "Choose an Approved Template..."}
-                                            </span>
-                                        )}
-                                        <span className="ml-2 shrink-0 text-xs font-semibold text-[#128C7E]">
-                                            {selectedTemplateId ? "Change" : "Browse"}
-                                        </span>
-                                    </button>
-
-                                    {mp && mp.headerFormat && mp.headerFormat !== "TEXT" && (
-                                        <div className="mt-3">
-                                            <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-                                                {mp.headerFormat.charAt(0) + mp.headerFormat.slice(1).toLowerCase()} header link *
-                                            </label>
-                                            <input
-                                                value={headerMediaUrl}
-                                                onChange={(e) => setHeaderMediaUrl(e.target.value)}
-                                                placeholder="https://..."
-                                                className="w-full bg-white border border-gray-200 rounded-xl px-4 py-3 text-sm outline-none focus:border-[#25D366] focus:ring-2 focus:ring-[#25D366]/20 transition-all shadow-sm"
-                                            />
-                                            <p className="mt-1.5 text-xs text-gray-500">
-                                                This template needs a public link to its {mp.headerFormat.toLowerCase()}.
-                                                {mp.headerImage ? " It is prefilled with Meta's sample image; replace it with your own." : ""}
-                                            </p>
+                                            <div>
+                                                <h3 className="text-lg font-bold text-gray-900">Name your campaign</h3>
+                                                <p className="text-xs text-gray-500">Use something your team will recognise later in the campaign list.</p>
+                                            </div>
                                         </div>
-                                    )}
-                                </div>
-
-                                {/* Customer Selection with Server Filters & Pagination */}
-                                <div className="flex flex-col">
-                                    <div className="flex justify-between items-end mb-2">
-                                        <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider">
-                                            Recipients ({selectedCustomerIds.size} Selected)
+                                        <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-gray-500">
+                                            Campaign Name *
                                         </label>
+                                        <input
+                                            value={name}
+                                            onChange={(e) => setName(e.target.value)}
+                                            placeholder="e.g. Diwali Sale 2026"
+                                            autoFocus
+                                            className="w-full rounded-xl border border-gray-200 bg-gray-50/60 px-4 py-3.5 text-base outline-none transition-all focus:border-[#25D366] focus:bg-white focus:ring-2 focus:ring-[#25D366]/20"
+                                        />
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* STEP 2: Template + preview */}
+                            {wizardStep === 1 && (
+                                <div className="mx-auto grid h-full max-w-6xl grid-cols-1 gap-6 lg:grid-cols-[minmax(0,1fr)_420px]">
+                                    <div className="flex flex-col gap-4 self-start rounded-3xl border border-gray-200 bg-white p-6 shadow-sm">
                                         <div className="flex items-center gap-3">
-                                            {customers.length > 0 && (
+                                            <span className="flex h-10 w-10 items-center justify-center rounded-full bg-emerald-50 text-sm font-black text-[#128C7E]">
+                                                2
+                                            </span>
+                                            <div>
+                                                <h3 className="text-lg font-bold text-gray-900">Choose a template</h3>
+                                                <p className="text-xs text-gray-500">Only Meta-approved templates can be broadcast.</p>
+                                            </div>
+                                        </div>
+                                        <label className="block text-xs font-bold uppercase tracking-wider text-gray-500">
+                                            Template (Meta Verified) *
+                                        </label>
+                                        <button
+                                            type="button"
+                                            onClick={() => setIsTemplatePickerOpen(true)}
+                                            className="flex w-full cursor-pointer items-center justify-between rounded-xl border border-gray-200 bg-gray-50/60 px-4 py-3.5 text-left text-sm outline-none transition-all hover:border-[#25D366] hover:bg-white focus:border-[#25D366] focus:ring-2 focus:ring-[#25D366]/20"
+                                        >
+                                            {activeTemplate ? (
+                                                <span className="flex min-w-0 items-center gap-2">
+                                                    <span className="truncate font-semibold text-gray-900">{activeTemplate.name}</span>
+                                                    <span className="shrink-0 rounded-md bg-emerald-50 px-2 py-0.5 text-[10px] font-bold uppercase text-emerald-700">
+                                                        Approved
+                                                    </span>
+                                                </span>
+                                            ) : activeMeta ? (
+                                                <span className="flex min-w-0 items-center gap-2">
+                                                    <span className="truncate font-semibold text-gray-900">
+                                                        {activeMeta.name.replace(/_/g, " ")}
+                                                    </span>
+                                                    <span className="shrink-0 rounded-md bg-violet-100 px-2 py-0.5 text-[10px] font-bold uppercase text-violet-700">
+                                                        Meta
+                                                    </span>
+                                                </span>
+                                            ) : (
+                                                <span className="font-medium text-gray-400">
+                                                    {templatesLoading ? "Loading templates..." : "Choose an Approved Template..."}
+                                                </span>
+                                            )}
+                                            <span className="ml-2 shrink-0 text-xs font-semibold text-[#128C7E]">
+                                                {selectedTemplateId ? "Change" : "Browse"}
+                                            </span>
+                                        </button>
+
+                                        {mp && mp.headerFormat && mp.headerFormat !== "TEXT" && (
+                                            <div>
+                                                <label className="mb-2 block text-xs font-bold uppercase tracking-wider text-gray-500">
+                                                    {mp.headerFormat.charAt(0) + mp.headerFormat.slice(1).toLowerCase()} header link *
+                                                </label>
+                                                <input
+                                                    value={headerMediaUrl}
+                                                    onChange={(e) => setHeaderMediaUrl(e.target.value)}
+                                                    placeholder="https://..."
+                                                    className="w-full rounded-xl border border-gray-200 bg-gray-50/60 px-4 py-3 text-sm outline-none transition-all focus:border-[#25D366] focus:bg-white focus:ring-2 focus:ring-[#25D366]/20"
+                                                />
+                                                <p className="mt-1.5 text-xs text-gray-500">
+                                                    This template needs a public link to its {mp.headerFormat.toLowerCase()}.
+                                                    {mp.headerImage ? " It is prefilled with Meta's sample image; replace it with your own." : ""}
+                                                </p>
+                                            </div>
+                                        )}
+                                    </div>
+
+                                    {/* Preview */}
+                                    <div className="flex flex-col rounded-3xl border border-gray-200 bg-white p-4 shadow-sm">
+                                        <div className="mb-2.5 flex items-center gap-2">
+                                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-[#128C7E]">
+                                                <svg className="h-3.5 w-3.5" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2.2}>
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M15 12a3 3 0 11-6 0 3 3 0 016 0z" />
+                                                    <path strokeLinecap="round" strokeLinejoin="round" d="M2.458 12C3.732 7.943 7.523 5 12 5c4.478 0 8.268 2.943 9.542 7-1.274 4.057-5.064 7-9.542 7-4.477 0-8.268-2.943-9.542-7z" />
+                                                </svg>
+                                            </span>
+                                            <label className="block text-xs font-bold uppercase tracking-wider text-gray-500">
+                                                Message Preview
+                                            </label>
+                                        </div>
+                                        <div
+                                            className="relative min-h-[420px] flex-1 overflow-y-auto rounded-2xl border border-gray-200 bg-[#efeae2] p-4 shadow-inner"
+                                            style={{
+                                                backgroundImage: "radial-gradient(circle, rgba(0,0,0,0.04) 1px, transparent 1px)",
+                                                backgroundSize: "16px 16px",
+                                            }}
+                                        >
+                                            {mp ? (
+                                                <div className="inline-block w-full rounded-2xl rounded-tl-sm bg-white p-1.5 shadow-sm">
+                                                    {mp.headerFormat === "IMAGE" && (headerMediaUrl || mp.headerImage) && (
+                                                        <div className="mb-2 h-40 w-full overflow-hidden rounded-xl bg-gray-100">
+                                                            <img
+                                                                src={headerMediaUrl || (mp.headerImage as string)}
+                                                                alt="Template header"
+                                                                referrerPolicy="no-referrer"
+                                                                className="h-full w-full object-cover"
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    {mp.headerText && (
+                                                        <p className="px-1.5 pb-1 text-[14px] font-bold text-gray-900">{mp.headerText}</p>
+                                                    )}
+                                                    <div className="whitespace-pre-wrap break-words px-1.5 pb-1 text-[13px] leading-relaxed text-gray-800">
+                                                        {mp.body.replace(/\{\{.+?\}\}/g, "[Customer Name]")}
+                                                    </div>
+                                                    {mp.footer && <p className="px-1.5 pb-1 text-[11px] text-gray-400">{mp.footer}</p>}
+                                                </div>
+                                            ) : activeTemplate ? (
+                                                <div className="inline-block w-full rounded-2xl rounded-tl-sm bg-white p-1.5 shadow-sm">
+                                                    {activeTemplate.whatsappMediaType === "image" && firstImage(activeTemplate.whatsappImage) && (
+                                                        <div className="mb-2 flex h-40 w-full items-center justify-center overflow-hidden rounded-xl bg-gray-100">
+                                                            <img
+                                                                src={firstImage(activeTemplate.whatsappImage) as string}
+                                                                alt="Template header"
+                                                                referrerPolicy="no-referrer"
+                                                                className="h-full w-full object-cover"
+                                                            />
+                                                        </div>
+                                                    )}
+                                                    {activeTemplate.whatsappMediaType === "document" && (
+                                                        <div className="mb-2 flex w-full items-center gap-2 rounded-xl bg-gray-100 p-3">
+                                                            <span className="rounded-lg bg-indigo-100 p-2 text-indigo-500">
+                                                                <svg className="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
+                                                                    <path
+                                                                        strokeLinecap="round"
+                                                                        strokeLinejoin="round"
+                                                                        strokeWidth="2"
+                                                                        d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"
+                                                                    />
+                                                                </svg>
+                                                            </span>
+                                                            <span className="truncate text-xs font-semibold text-gray-700">Document Attached</span>
+                                                        </div>
+                                                    )}
+                                                    <div className="whitespace-pre-wrap break-words px-1.5 pb-1 text-[13px] leading-relaxed text-gray-800">
+                                                        {activeTemplate.body.replace(/\{\{.+?\}\}/g, "[Customer Name]")}
+                                                    </div>
+                                                </div>
+                                            ) : (
+                                                <div className="flex h-full items-center justify-center p-4 text-center">
+                                                    <p className="text-sm font-medium text-gray-400">
+                                                        Select a verified template to see the preview here.
+                                                    </p>
+                                                </div>
+                                            )}
+                                        </div>
+                                    </div>
+                                </div>
+                            )}
+
+                            {/* STEP 3: Recipients (full panel) */}
+                            {wizardStep === 2 && (
+                                <div className="flex h-full min-h-[480px] flex-col overflow-hidden rounded-2xl border border-gray-200 bg-white shadow-sm">
+                                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2">
+                                        <div className="flex items-center gap-2.5">
+                                            <span className="flex h-6 w-6 items-center justify-center rounded-full bg-emerald-50 text-[11px] font-black text-[#128C7E]">
+                                                3
+                                            </span>
+                                            <label className="block text-sm font-bold uppercase tracking-wider text-gray-600">Recipients</label>
+                                            <span className="rounded-full bg-[#128C7E] px-2.5 py-0.5 text-[11px] font-bold text-white">
+                                                {selectedCustomerIds.size} Selected
+                                            </span>
+                                            <span className="hidden text-[11px] text-gray-400 lg:inline">
+                                                “WA Likely” = valid mobile syntax (not live verification)
+                                            </span>
+                                        </div>
+                                        <div className="flex items-center gap-3">
+                                            {shownCustomers.length > 0 && (
                                                 <button
                                                     type="button"
                                                     onClick={toggleAllOnPage}
-                                                    className="text-xs font-bold text-[#128C7E] hover:underline cursor-pointer"
+                                                    className="cursor-pointer text-xs font-bold text-[#128C7E] hover:underline"
                                                 >
                                                     {allPageSelected ? "Deselect page" : "Select page"}
                                                 </button>
@@ -959,7 +1233,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                                 <button
                                                     type="button"
                                                     onClick={() => setSelectedCustomerIds(new Set())}
-                                                    className="text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                                                    className="cursor-pointer text-xs font-bold text-indigo-600 hover:text-indigo-800"
                                                 >
                                                     Clear
                                                 </button>
@@ -968,7 +1242,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                     </div>
 
                                     {/* Search & Filter Bar */}
-                                    <div className="space-y-2.5 rounded-t-xl border border-gray-200 bg-gray-50/70 p-3 shadow-sm">
+                                    <div className="shrink-0 space-y-2 border-y border-gray-100 bg-gray-50/70 px-4 py-2">
                                         <div className="flex flex-col gap-2 sm:flex-row">
                                             <div className="relative flex-1">
                                                 <svg
@@ -995,7 +1269,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                             <button
                                                 type="button"
                                                 onClick={() => setShowCustFilters((prev) => !prev)}
-                                                className={`inline-flex items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition cursor-pointer ${
+                                                className={`inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-semibold transition ${
                                                     showCustFilters || activeCustFilterCount > 0
                                                         ? "border-[#128C7E] bg-emerald-50 text-[#128C7E]"
                                                         : "border-gray-300 bg-white text-gray-700 hover:bg-gray-50"
@@ -1014,7 +1288,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                         </div>
 
                                         {showCustFilters && (
-                                            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2">
+                                            <div className="grid grid-cols-1 gap-2 pt-1 sm:grid-cols-2 lg:grid-cols-4">
                                                 <input
                                                     type="text"
                                                     value={custContactNumber}
@@ -1063,36 +1337,59 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                                     <button
                                                         type="button"
                                                         onClick={resetCustFilters}
-                                                        className="text-left text-xs font-medium text-[#128C7E] hover:underline sm:col-span-2 cursor-pointer"
+                                                        className="cursor-pointer text-left text-xs font-medium text-[#128C7E] hover:underline sm:col-span-2 lg:col-span-4"
                                                     >
                                                         Reset all filters
                                                     </button>
                                                 )}
                                             </div>
                                         )}
+
                                     </div>
 
-                                    {/* Paginated Customer List */}
-                                    <div className="h-[260px] overflow-y-auto border-x border-gray-200 bg-white p-2 shadow-sm">
-                                        {isLoadingCust ? (
-                                            <div className="space-y-2 p-1">
-                                                {Array.from({ length: 5 }).map((_, i) => (
-                                                    <div key={i} className="h-12 animate-pulse rounded-lg bg-gray-100" />
+                                    {/* Outreach history: filter + channel overview (own block, full width) */}
+                                    <div className="shrink-0 border-b border-gray-100 bg-white px-4 py-3">
+                                        <LeadTrackingBar lt={lt} />
+                                    </div>
+
+                                    {/* Paginated Customer List (fills all remaining height) */}
+                                    <div className="min-h-0 flex-1 overflow-y-auto bg-white p-2">
+                                        {isLoadingCust || (lt.hide.length > 0 && lt.loading && shownCustomers.length === 0) ? (
+                                            <div className="grid grid-cols-1 gap-2 p-1 xl:grid-cols-2">
+                                                {Array.from({ length: 10 }).map((_, i) => (
+                                                    <div key={i} className="h-14 animate-pulse rounded-lg bg-gray-100" />
                                                 ))}
                                             </div>
                                         ) : customers.length === 0 ? (
-                                            <div className="flex flex-col items-center justify-center py-10 text-center">
+                                            <div className="flex h-full flex-col items-center justify-center py-10 text-center">
                                                 <p className="text-sm font-medium text-gray-700">No customers found</p>
                                                 <p className="mt-1 text-xs text-gray-500">Try adjusting your search keyword or filters.</p>
                                             </div>
+                                        ) : shownCustomers.length === 0 ? (
+                                            <div className="flex h-full flex-col items-center justify-center py-10 text-center">
+                                                <p className="text-sm font-medium text-gray-700">
+                                                    Every customer on this page was already contacted on the selected channels.
+                                                </p>
+                                                <p className="mt-1 text-xs text-gray-500">
+                                                    Go to the next page, or{" "}
+                                                    <button
+                                                        type="button"
+                                                        onClick={lt.clearHide}
+                                                        className="cursor-pointer font-semibold text-[#128C7E] hover:underline"
+                                                    >
+                                                        show them again
+                                                    </button>
+                                                    .
+                                                </p>
+                                            </div>
                                         ) : (
-                                            <ul className="space-y-1">
-                                                {customers.map((c) => {
+                                            <ul className="grid grid-cols-1 gap-1.5 xl:grid-cols-2">
+                                                {shownCustomers.map((c) => {
                                                     const checked = selectedCustomerIds.has(c.id);
                                                     return (
                                                         <li key={c.id}>
                                                             <label
-                                                                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2 transition ${
+                                                                className={`flex cursor-pointer items-center justify-between gap-3 rounded-xl border px-3 py-2.5 transition ${
                                                                     checked
                                                                         ? "border-indigo-300 bg-indigo-50/60"
                                                                         : "border-gray-100 bg-white hover:border-gray-200 hover:bg-gray-50"
@@ -1112,10 +1409,21 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                                                     />
                                                                     <div className="min-w-0">
                                                                         <p className="truncate text-sm font-semibold text-gray-900">{c.customerName}</p>
-                                                                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-0.5 text-xs text-gray-500">
-                                                                            {c.ContactNumber && c.ContactNumber !== "Forbidden" && <span>{c.ContactNumber}</span>}
+                                                                        <div className="mt-0.5 flex flex-wrap items-center gap-x-2.5 gap-y-1 text-xs text-gray-500">
+                                                                            {c.ContactNumber && c.ContactNumber !== "Forbidden" && (
+                                                                                <span className="inline-flex items-center gap-2">
+                                                                                    <span>
+                                                                                        {c.CountryCode ? `+${c.CountryCode.replace(/^\+/, "")} ` : ""}
+                                                                                        {c.ContactNumber}
+                                                                                    </span>
+                                                                                    <WhatsAppBadge status={getPhoneEligibility(c.CountryCode, c.ContactNumber)} />
+                                                                                </span>
+                                                                            )}
                                                                             {c.City && <span>• {c.City}</span>}
                                                                             {c.Campaign && <span>• {c.Campaign}</span>}
+                                                                        </div>
+                                                                        <div className="mt-1.5">
+                                                                            <LeadBadges lead={lt.leads[c.id]} />
                                                                         </div>
                                                                     </div>
                                                                 </div>
@@ -1142,7 +1450,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                     </div>
 
                                     {/* Pagination Footer */}
-                                    <div className="flex flex-wrap items-center justify-between gap-2 rounded-b-xl border border-gray-200 bg-gray-50 px-4 py-2.5 shadow-sm">
+                                    <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-t border-gray-100 bg-gray-50 px-4 py-1.5">
                                         <div className="flex items-center gap-3">
                                             <span className="text-xs font-medium text-gray-500">Page {custPage}</span>
                                             <div className="flex items-center gap-1.5">
@@ -1169,7 +1477,7 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                                 type="button"
                                                 disabled={custPage === 1 || isLoadingCust}
                                                 onClick={() => setCustPage((p) => Math.max(1, p - 1))}
-                                                className="rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                                                className="cursor-pointer rounded-lg border border-gray-300 bg-white px-3 py-1.5 text-xs font-medium text-gray-700 transition hover:bg-gray-50 disabled:cursor-not-allowed disabled:opacity-50"
                                             >
                                                 Previous
                                             </button>
@@ -1177,104 +1485,60 @@ export default function MetaWhatsAppCampaigns({ adminId }: { adminId: string }) 
                                                 type="button"
                                                 disabled={!hasMoreCust || isLoadingCust}
                                                 onClick={() => setCustPage((p) => p + 1)}
-                                                className="rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#20bd5a] disabled:cursor-not-allowed disabled:opacity-50 cursor-pointer"
+                                                className="cursor-pointer rounded-lg bg-[#25D366] px-3 py-1.5 text-xs font-medium text-white transition hover:bg-[#20bd5a] disabled:cursor-not-allowed disabled:opacity-50"
                                             >
                                                 Next
                                             </button>
                                         </div>
                                     </div>
                                 </div>
-                            </div>
-
-                            {/* Right Column: Template Preview */}
-                            <div className="w-full md:w-80 shrink-0 flex flex-col">
-                                <label className="block text-xs font-bold text-gray-500 uppercase tracking-wider mb-2">
-                                    Message Preview
-                                </label>
-                                <div
-                                    className="flex-1 bg-[#efeae2] border border-gray-200 rounded-2xl p-4 shadow-inner relative"
-                                    style={{
-                                        backgroundImage: "radial-gradient(circle, rgba(0,0,0,0.04) 1px, transparent 1px)",
-                                        backgroundSize: "16px 16px",
-                                    }}
-                                >
-                                    {mp ? (
-                                        <div className="bg-white rounded-2xl rounded-tl-sm p-1.5 shadow-sm inline-block w-full">
-                                            {mp.headerFormat === "IMAGE" && (headerMediaUrl || mp.headerImage) && (
-                                                <div className="w-full h-32 bg-gray-100 rounded-xl mb-2 overflow-hidden">
-                                                    <img
-                                                        src={headerMediaUrl || (mp.headerImage as string)}
-                                                        alt="Template header"
-                                                        referrerPolicy="no-referrer"
-                                                        className="h-full w-full object-cover"
-                                                    />
-                                                </div>
-                                            )}
-                                            {mp.headerText && (
-                                                <p className="px-1.5 pb-1 text-[14px] font-bold text-gray-900">{mp.headerText}</p>
-                                            )}
-                                            <div className="px-1.5 pb-1 text-[13px] text-gray-800 whitespace-pre-wrap leading-relaxed break-words">
-                                                {mp.body.replace(/\{\{.+?\}\}/g, "[Customer Name]")}
-                                            </div>
-                                            {mp.footer && <p className="px-1.5 pb-1 text-[11px] text-gray-400">{mp.footer}</p>}
-                                        </div>
-                                    ) : activeTemplate ? (
-                                        <div className="bg-white rounded-2xl rounded-tl-sm p-1.5 shadow-sm inline-block w-full">
-                                            {activeTemplate.whatsappMediaType === "image" && firstImage(activeTemplate.whatsappImage) && (
-                                                <div className="w-full h-32 bg-gray-100 rounded-xl mb-2 flex items-center justify-center overflow-hidden">
-                                                    <img
-                                                        src={firstImage(activeTemplate.whatsappImage) as string}
-                                                        alt="Template header"
-                                                        referrerPolicy="no-referrer"
-                                                        className="h-full w-full object-cover"
-                                                    />
-                                                </div>
-                                            )}
-                                            {activeTemplate.whatsappMediaType === "document" && (
-                                                <div className="w-full bg-gray-100 rounded-xl p-3 flex items-center gap-2 mb-2">
-                                                    <span className="p-2 bg-indigo-100 text-indigo-500 rounded-lg">
-                                                        <svg className="w-4 h-4" fill="none" stroke="currentColor" viewBox="0 0 24 24">
-                                                            <path
-                                                                strokeLinecap="round"
-                                                                strokeLinejoin="round"
-                                                                strokeWidth="2"
-                                                                d="M7 21h10a2 2 0 002-2V9.414a1 1 0 00-.293-.707l-5.414-5.414A1 1 0 0012.586 3H7a2 2 0 00-2 2v14a2 2 0 002 2z"
-                                                            />
-                                                        </svg>
-                                                    </span>
-                                                    <span className="text-xs font-semibold text-gray-700 truncate">Document Attached</span>
-                                                </div>
-                                            )}
-                                            <div className="px-1.5 pb-1 text-[13px] text-gray-800 whitespace-pre-wrap leading-relaxed break-words">
-                                                {activeTemplate.body.replace(/\{\{.+?\}\}/g, "[Customer Name]")}
-                                            </div>
-                                        </div>
-                                    ) : (
-                                        <div className="flex h-full items-center justify-center text-center p-4">
-                                            <p className="text-sm text-gray-400 font-medium">
-                                                Select a verified template to see the preview here.
-                                            </p>
-                                        </div>
-                                    )}
-                                </div>
-                            </div>
+                            )}
                         </div>
 
-                        <div className="p-6 border-t border-gray-100 flex justify-end gap-3 shrink-0 bg-white rounded-b-2xl">
-                            <button
-                                onClick={() => setIsCreateModalOpen(false)}
-                                className="px-5 py-2.5 text-sm font-bold text-gray-500 hover:text-gray-900 bg-gray-100 hover:bg-gray-200 rounded-xl transition-colors cursor-pointer"
-                            >
-                                Cancel
-                            </button>
-                            <button
-                                onClick={handleCreateDraft}
-                                disabled={isSubmitting}
-                                className="inline-flex items-center gap-2 px-6 py-2.5 text-sm font-bold bg-[#128C7E] hover:bg-[#0F7A6E] text-white rounded-xl disabled:opacity-50 shadow-md transition-all cursor-pointer"
-                            >
-                                {isSubmitting && <Spinner className="h-4 w-4" />}
-                                {isSubmitting ? "Saving Draft..." : "Create Campaign Draft"}
-                            </button>
+                        {/* ---------- Footer ---------- */}
+                        <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-gray-100 bg-white px-4 py-2">
+                            <p className="text-xs font-medium text-gray-500">
+                                {wizardStep === 0 && "Step 1 of 3 — give your campaign a name."}
+                                {wizardStep === 1 && "Step 2 of 3 — pick the approved template to send."}
+                                {wizardStep === 2 &&
+                                    `Step 3 of 3 — ${selectedCustomerIds.size} recipient${selectedCustomerIds.size === 1 ? "" : "s"} selected. Create the draft, then start it from the campaign list.`}
+                            </p>
+                            <div className="flex justify-end gap-3">
+                                <button
+                                    onClick={() => setIsCreateModalOpen(false)}
+                                    className="cursor-pointer rounded-xl bg-gray-100 px-5 py-2 text-sm font-bold text-gray-500 transition-colors hover:bg-gray-200 hover:text-gray-900"
+                                >
+                                    Cancel
+                                </button>
+                                {wizardStep > 0 && (
+                                    <button
+                                        type="button"
+                                        onClick={() => setWizardStep((s) => Math.max(0, s - 1))}
+                                        className="cursor-pointer rounded-xl border border-gray-200 bg-white px-5 py-2 text-sm font-bold text-gray-700 transition-colors hover:bg-gray-50"
+                                    >
+                                        ← Back
+                                    </button>
+                                )}
+                                {wizardStep < 2 ? (
+                                    <button
+                                        type="button"
+                                        onClick={() => setWizardStep((s) => Math.min(2, s + 1))}
+                                        disabled={!stepDefs[wizardStep].done}
+                                        className="cursor-pointer rounded-xl bg-[#128C7E] px-6 py-2 text-sm font-bold text-white shadow-md transition-all hover:bg-[#0F7A6E] disabled:cursor-not-allowed disabled:opacity-50"
+                                    >
+                                        Next →
+                                    </button>
+                                ) : (
+                                    <button
+                                        onClick={handleCreateDraft}
+                                        disabled={isSubmitting}
+                                        className="inline-flex cursor-pointer items-center gap-2 rounded-xl bg-[#128C7E] px-6 py-2 text-sm font-bold text-white shadow-md transition-all hover:bg-[#0F7A6E] disabled:opacity-50"
+                                    >
+                                        {isSubmitting && <Spinner className="h-4 w-4" />}
+                                        {isSubmitting ? "Saving Draft..." : "Create Campaign Draft"}
+                                    </button>
+                                )}
+                            </div>
                         </div>
                     </div>
                 </div>

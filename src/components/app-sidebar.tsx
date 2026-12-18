@@ -93,6 +93,10 @@ const data = {
       icon: Megaphone,
       items: [
         {
+          title: "Overview",
+          url: "/outreach/overview",
+        },
+        {
           title: "Whatsapp",
           url: "/outreach/whatsapp",
         },

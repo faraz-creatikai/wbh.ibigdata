@@ -38,6 +38,7 @@ import {
     ChevronLeft,
     ChevronRight,
     SlidersHorizontal,
+    BarChart3,
 } from "lucide-react"
 
 import { getFilteredCustomer } from "@/store/customer"
@@ -61,6 +62,7 @@ import {
     DEFAULT_COUNTRY_CODE,
     isoToFlagEmoji,
 } from "@/app/utils/countryCodes"
+import { LeadBadges, LeadTrackingBar, useLeadTracking } from "@/app/component/outreach/LeadTracking"
 
 // =====================================================================
 // CUSTOMER LIST PAGINATION
@@ -125,6 +127,54 @@ const formatTimer = (sec: number) => {
     return `${m}:${s}`
 }
 
+// =====================================================================
+// WHATSAPP AVAILABILITY GUESS (syntax check only, not live account verification)
+// =====================================================================
+const getPhoneEligibility = (cc?: string | null, num?: string): "valid" | "invalid" | null => {
+    if (!num || num === "Forbidden") return null
+    const cleanNum = num.replace(/\D/g, "")
+    if (!cleanNum) return null
+
+    // Country code defaults to "91" when unset/empty
+    const cleanCc = (cc ?? "").replace(/\D/g, "") || "91"
+
+    // India (+91): exact 10-digit subscriber number starting with 6, 7, 8, or 9
+    if (cleanCc === "91") {
+        return /^[6-9]\d{9}$/.test(cleanNum) ? "valid" : "invalid"
+    }
+
+    // International E.164 (CC + subscriber number): 8 to 15 total digits, subscriber at least 6 digits
+    const totalDigits = cleanCc.length + cleanNum.length
+    return cleanNum.length >= 6 && totalDigits >= 8 && totalDigits <= 15 ? "valid" : "invalid"
+}
+
+const WhatsAppBadge = ({ status }: { status: "valid" | "invalid" | null }) => {
+    if (status === "valid") {
+        return (
+            <span
+                title="Valid mobile format — potentially on WhatsApp (account not verified)"
+                className="inline-flex items-center gap-1 rounded-full border border-emerald-200 bg-emerald-50/80 px-2 py-0.5 text-[10.5px] font-medium text-emerald-700"
+            >
+                <svg className="h-3 w-3 fill-current opacity-85" viewBox="0 0 24 24" aria-hidden="true">
+                    <path d="M12.04 2C6.58 2 2.13 6.45 2.13 11.91c0 1.75.46 3.45 1.32 4.95L2.05 22l5.25-1.38c1.45.79 3.08 1.21 4.74 1.21 5.46 0 9.91-4.45 9.91-9.91C21.95 6.45 17.5 2 12.04 2zm5.82 14.01c-.24.68-1.41 1.3-1.95 1.38-.5.08-1.13.11-1.82-.11-.42-.13-.96-.31-1.65-.61-2.9-1.25-4.79-4.18-4.94-4.38-.14-.19-1.18-1.57-1.18-3 0-1.43.75-2.13 1.01-2.42.27-.29.58-.36.78-.36.19 0 .39 0 .56.01.18.01.42-.07.66.5.24.58.82 2.01.89 2.15.07.15.12.32.02.51-.1.19-.15.31-.29.48-.15.17-.31.38-.44.51-.15.14-.3.3-.13.59.17.29.75 1.24 1.62 2.01 1.11.99 2.05 1.3 2.34 1.44.29.15.46.12.63-.07.17-.2.73-.85.92-1.14.19-.29.39-.24.65-.15.27.1 1.69.8 1.98.94.29.15.48.22.55.34.07.12.07.7-.17 1.38z" />
+                </svg>
+                WA Likely
+            </span>
+        )
+    }
+    if (status === "invalid") {
+        return (
+            <span
+                title="Landline or invalid mobile syntax — cannot receive WhatsApp"
+                className="inline-flex items-center gap-1 rounded-full border border-amber-200 bg-amber-50 px-2 py-0.5 text-[10.5px] font-medium text-amber-700"
+            >
+                Invalid Format
+            </span>
+        )
+    }
+    return null
+}
+
 const Avatar = ({
     name,
     className = "w-10 h-10 text-sm",
@@ -181,6 +231,11 @@ export default function OutreachCallingPage() {
     const [knownCustomers, setKnownCustomers] = useState<Record<string, any>>({})
     const genRef = useRef(0)            // bumps per request so stale responses are ignored
     const lastQueryKeyRef = useRef("")
+
+    // --- Outreach history tracking (badges + "skip already contacted" filter) ---
+    const lt = useLeadTracking(customers.map((c: any) => String(c._id || c.id)))
+    const shownCustomers = lt.filter(customers, (c: any) => String(c._id || c.id))
+    const [historyOpen, setHistoryOpen] = useState(false)
 
     // App-shell height fitting
     const rootRef = useRef<HTMLDivElement>(null)
@@ -255,6 +310,22 @@ export default function OutreachCallingPage() {
         return found ? `${found.language} · ${found.model}` : ""
     }
     const callLive = socketStatus === "CONNECTED" || socketStatus === "CONNECTING"
+
+    // Close the outreach-history popover on outside click / Esc
+    // (clicks inside the Channel overview modal, which is a portal, must not close it)
+    useEffect(() => {
+        if (!historyOpen) return
+        const inDialog = (t: EventTarget | null) => !!(t as HTMLElement)?.closest?.('[role="dialog"]')
+        const out = (e: MouseEvent) => {
+            if (!filterWrapRef.current?.contains(e.target as Node) && !inDialog(e.target)) setHistoryOpen(false)
+        }
+        const esc = (e: KeyboardEvent) => {
+            if (e.key === "Escape" && !document.querySelector('[aria-label="Channel overview"]')) setHistoryOpen(false)
+        }
+        document.addEventListener("mousedown", out)
+        document.addEventListener("keydown", esc)
+        return () => { document.removeEventListener("mousedown", out); document.removeEventListener("keydown", esc) }
+    }, [historyOpen])
 
     // Close the settings menu on outside click / Esc
     useEffect(() => {
@@ -569,6 +640,7 @@ export default function OutreachCallingPage() {
             if (selectedIdRef.current) {
                 loadCustomerLogs(String(selectedIdRef.current), true)
             }
+            lt.refresh() // update AI Calling badges / counts
         }
 
         ws.onerror = () => {
@@ -612,6 +684,7 @@ export default function OutreachCallingPage() {
         } else {
             toast.success(`Outbound phone call initiated to ${selectedCustomer.customerName || fullPhone}`)
             loadCustomerLogs(cid, true)
+            lt.refresh() // update AI Calling badges / counts
         }
     }
 
@@ -788,6 +861,7 @@ export default function OutreachCallingPage() {
             setBulkMode(false)
             setBulkIds([])
             if (selectedIdRef.current) loadCustomerLogs(String(selectedIdRef.current), true)
+            lt.refresh() // update AI Calling badges / counts
         }
     }
 
@@ -969,7 +1043,7 @@ export default function OutreachCallingPage() {
                                 title="Filters"
                                 aria-label="Filters"
                                 aria-expanded={filtersOpen}
-                                onClick={() => setFiltersOpen((v) => !v)}
+                                onClick={() => { setFiltersOpen((v) => !v); setHistoryOpen(false) }}
                                 className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${filtersOpen || activeFilterCount
                                     ? "border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)] text-[var(--color-primary)]"
                                     : "border-slate-200 bg-white text-slate-500 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)]"
@@ -979,6 +1053,25 @@ export default function OutreachCallingPage() {
                                 {activeFilterCount > 0 && (
                                     <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[9px] font-bold text-white">
                                         {activeFilterCount}
+                                    </span>
+                                )}
+                            </button>
+
+                            <button
+                                type="button"
+                                title="Outreach history"
+                                aria-label="Outreach history"
+                                aria-expanded={historyOpen}
+                                onClick={() => { setHistoryOpen((v) => !v); setFiltersOpen(false) }}
+                                className={`relative flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border transition cursor-pointer ${historyOpen || lt.hide.length
+                                    ? "border-[var(--color-primary-light)] bg-[var(--color-primary-lighter)] text-[var(--color-primary)]"
+                                    : "border-slate-200 bg-white text-slate-500 hover:border-[var(--color-primary-light)] hover:text-[var(--color-primary)]"
+                                    }`}
+                            >
+                                <BarChart3 size={16} />
+                                {lt.hide.length > 0 && (
+                                    <span className="absolute -right-1 -top-1 flex h-4 min-w-[16px] items-center justify-center rounded-full bg-[var(--color-primary)] px-1 text-[9px] font-bold text-white">
+                                        {lt.hide.length}
                                     </span>
                                 )}
                             </button>
@@ -1019,6 +1112,23 @@ export default function OutreachCallingPage() {
                             <p className="mt-2 text-[11px] font-semibold text-[var(--color-primary)]">
                                 Bulk call · pick up to {BULK_CALL_LIMIT} customers
                             </p>
+                        )}
+
+                        {lt.hide.length > 0 && (
+                            <div className="mt-2 flex items-center justify-between gap-2 text-[11px] font-semibold text-[var(--color-primary)]">
+                                <span className="truncate">
+                                    Hiding contacted · {lt.loading ? "checking…" : `${lt.hiddenCount} hidden`}
+                                </span>
+                                <button type="button" onClick={lt.clearHide} className="shrink-0 cursor-pointer text-slate-400 hover:text-slate-700">
+                                    Clear
+                                </button>
+                            </div>
+                        )}
+
+                        {historyOpen && (
+                            <div className="absolute left-3 right-3 top-full z-30 mt-1.5 rounded-xl shadow-xl lg:left-full lg:right-auto lg:top-3 lg:mt-0 lg:ml-3 lg:w-80">
+                                <LeadTrackingBar lt={lt} />
+                            </div>
                         )}
 
                         {/* Filter panel: opens to the RIGHT of the sidebar on desktop (never covers the list);
@@ -1105,12 +1215,14 @@ export default function OutreachCallingPage() {
                         )}
                     </div>
 
+                    
+
                     {/* Scrollable Customer List */}
                     <div
                         ref={listScrollRef}
                         className="flex-1 min-h-0 overflow-y-auto overscroll-contain custom-scrollbar"
                     >
-                        {isCustomersLoading ? (
+                        {isCustomersLoading || (lt.hide.length > 0 && lt.loading && shownCustomers.length === 0) ? (
                             <div className="flex flex-col gap-2.5 p-3.5">
                                 {[1, 2, 3, 4, 5, 6].map((i) => (
                                     <div
@@ -1130,9 +1242,26 @@ export default function OutreachCallingPage() {
                                 <Search size={30} className="text-slate-300 mb-2.5" />
                                 <p className="text-sm font-bold text-slate-500">No customers found</p>
                             </div>
+                        ) : shownCustomers.length === 0 ? (
+                            <div className="flex flex-col items-center justify-center py-12 text-center p-6">
+                                <p className="text-sm font-bold text-slate-600">
+                                    Every customer on this page was already contacted on the selected channels.
+                                </p>
+                                <p className="mt-1.5 text-xs text-slate-500">
+                                    Go to the next page, or{" "}
+                                    <button
+                                        type="button"
+                                        onClick={lt.clearHide}
+                                        className="cursor-pointer font-semibold text-[var(--color-primary)] hover:underline"
+                                    >
+                                        show them again
+                                    </button>
+                                    .
+                                </p>
+                            </div>
                         ) : (
                             <div className="p-2.5 space-y-1.5">
-                                {customers.map((c: any) => {
+                                {shownCustomers.map((c: any) => {
                                     const cId = c._id || c.id
                                     const isChecked = bulkIds.includes(String(cId))
                                     const isSelected = bulkMode ? isChecked : selectedId === cId
@@ -1173,11 +1302,15 @@ export default function OutreachCallingPage() {
                                                         })}
                                                     <span>{displayPhone || c.Email || "No contact info"}</span>
                                                 </p>
-                                                {c.Campaign && (
-                                                    <span className="mt-1 inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 truncate max-w-full">
-                                                        {c.Campaign}
-                                                    </span>
-                                                )}
+                                                <div className="mt-1 flex flex-wrap items-center gap-1.5">
+                                                    <WhatsAppBadge status={getPhoneEligibility(c.CountryCode, c.ContactNumber)} />
+                                                    {c.Campaign && (
+                                                        <span className="inline-block rounded bg-slate-100 px-1.5 py-0.5 text-[10px] font-medium text-slate-500 truncate max-w-full">
+                                                            {c.Campaign}
+                                                        </span>
+                                                    )}
+                                                    <LeadBadges lead={lt.leads[String(cId)]} compact />
+                                                </div>
                                             </div>
                                         </div>
                                     )
@@ -1308,6 +1441,10 @@ export default function OutreachCallingPage() {
                                                     <Mail size={12} /> {selectedCustomer.Email}
                                                 </span>
                                             )}
+                                            <WhatsAppBadge status={getPhoneEligibility(selectedCustomer.CountryCode, selectedCustomer.ContactNumber)} />
+                                        </div>
+                                        <div className="mt-1 flex flex-wrap gap-1.5">
+                                            <LeadBadges lead={lt.leads[String(selectedId)]} compact />
                                         </div>
                                     </div>
                                 </div>

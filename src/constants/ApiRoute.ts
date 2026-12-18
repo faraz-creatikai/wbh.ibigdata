@@ -631,6 +631,10 @@ export const API_ROUTES = {
 
   CHANNELTRACKING: {
     STATS: (params: string) => `${BASE_URL}/channel-tracking/stats?${params}`,
+
+    // per-lead channel history + overview (POST)
+    LEADS: `${BASE_URL}/channel-tracking/leads`,
+    LOGS: `${BASE_URL}/channel-tracking/logs`,
   },
 
 
