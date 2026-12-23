@@ -356,3 +356,36 @@ export interface OutreachCallReportResponse {
     pagination: { page: number; limit: number; total: number; totalPages: number; hasPrev: boolean; hasNext: boolean }
     meta: { generatedAt: string; summaryTruncated: boolean; rowCap: number; startDate: string; endDate: string }
 }
+
+// ---------- Usage and credits ----------
+export type OutreachToolKey = "llm" | "tts" | "stt" | "telephony"
+export type OutreachBalanceProvider = "sarvam" | "bakbak"
+
+export interface OutreachUsageTool {
+    key: OutreachToolKey
+    label: string
+    costInr: number
+    usage: Record<string, number>
+}
+
+export interface OutreachUsageAccount {
+    source: "provider_api" | "calculated" | "unavailable"
+    remaining: number | null
+    currency: string
+    topUpUrl: string
+    error?: string
+    startingBalance?: number
+    spentSinceRecorded?: number
+    recordedAt?: string
+    asOf?: string
+    remainingInrApprox?: number
+}
+
+export interface OutreachUsageReport {
+    period: { startDate: string; endDate: string }
+    tools: OutreachUsageTool[]
+    totalCostInr: number
+    calls: { total: number }
+    accounts: Record<OutreachBalanceProvider | "plivo", OutreachUsageAccount>
+    daily: ({ date: string; calls: number } & Record<OutreachToolKey, number>)[]
+}

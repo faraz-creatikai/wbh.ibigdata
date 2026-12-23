@@ -1,5 +1,5 @@
-export const BASE_URL = "https://apimetablock.ibigdata.in/api";
-export const API_URL = "https://apimetablock.ibigdata.in";
+export const BASE_URL = "https://apiwbh.ibigdata.in/api";
+export const API_URL = "https://apiwbh.ibigdata.in";
 
 //http://localhost:5000
 //https://apiwbh.ibigdata.in
@@ -625,6 +625,12 @@ export const API_ROUTES = {
       BY_ID: (id: string) => `${BASE_URL}/outreach-calling/incoming-forward/${id}`,
       LOGS: (params?: string) =>
         `${BASE_URL}/outreach-calling/incoming-forward/logs${params ? `?${params}` : ""}`,
+    },
+
+    USAGE: {
+      REPORT: (params?: string) =>
+        `${BASE_URL}/outreach-calling/usage${params ? `?${params}` : ""}`,
+      BALANCE: `${BASE_URL}/outreach-calling/usage/balance`,
     },
   },
 

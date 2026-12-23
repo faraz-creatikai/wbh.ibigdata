@@ -39,6 +39,7 @@ import {
     ChevronRight,
     SlidersHorizontal,
     BarChart3,
+    Wallet,
 } from "lucide-react"
 
 import { getFilteredCustomer } from "@/store/customer"
@@ -988,6 +989,7 @@ export default function OutreachCallingPage() {
                                     { href: "/outreach/calling/logs", icon: History, tone: "bg-violet-50 text-violet-600", title: "All call logs", sub: "Transcripts, recordings and status" },
                                     { href: "/outreach/calling/webhook", icon: Webhook, tone: "bg-emerald-50 text-emerald-600", title: "Call follow-ups", sub: "Auto WhatsApp / email after each call" },
                                     { href: "/outreach/calling/incoming", icon: PhoneIncoming, tone: "bg-amber-50 text-amber-600", title: "Incoming calls", sub: "Forward callbacks to your own number" },
+                                    { href: "/outreach/calling/usage", icon: Wallet, tone: "bg-rose-50 text-rose-600", title: "Usage and credits", sub: "Spend and remaining balances" },
                                 ].map((item) => (
                                     <Link
                                         key={item.href}

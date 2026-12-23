@@ -4,6 +4,8 @@ import {
   CreateOutreachAgentPayload,
   CreateOutreachIncomingNumberPayload,
   ListOutreachCallsParams,
+  OutreachBalanceProvider,
+  OutreachUsageReport,
   OutreachCallLog,
   OutreachCallReportResponse,
   OutreachIncomingCallLog,
@@ -300,3 +302,31 @@ export const getOutreachIncomingLogs = (limit = 50) =>
     API_ROUTES.OUTREACHCALLING.INCOMING_FORWARD.LOGS(`limit=${limit}`),
     "GET"
   )
+
+// ============================================================================
+// USAGE AND CREDITS
+// ============================================================================
+// The report is not wrapped in "data", so request() cannot be used here
+export const getOutreachUsage = async (params: {
+  startDate: string
+  endDate: string
+}): Promise<ApiResult<OutreachUsageReport>> => {
+  try {
+    const response = await fetch(
+      API_ROUTES.OUTREACHCALLING.USAGE.REPORT(new URLSearchParams(params).toString()),
+      { credentials: "include" }
+    )
+    const json = await response.json().catch(() => null)
+    if (!response.ok || !json) {
+      return { success: false, message: json?.message || `Could not load usage (${response.status})` }
+    }
+    return { success: true, data: json as OutreachUsageReport }
+  } catch (error: any) {
+    return { success: false, message: error?.message || "Network error" }
+  }
+}
+
+export const saveOutreachBalance = (payload: {
+  provider: OutreachBalanceProvider
+  balanceInr: number
+}) => request<unknown>(API_ROUTES.OUTREACHCALLING.USAGE.BALANCE, "POST", payload)
