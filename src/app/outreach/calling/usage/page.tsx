@@ -9,6 +9,9 @@ import {
     OutreachBalanceProvider, OutreachToolKey, OutreachUsageReport, OutreachUsageTool,
 } from "@/store/outreachcalling/outreachcalling.interface"
 import DateRangeDropdown from "@/app/component/datafields/DateRangeDropdown"
+import ApiKeysCard from "./ApiKeysCard"
+import ApiKeysButton from "./ApiKeysDialog"
+import { useAuth } from "@/context/AuthContext"
 
 const istDate = (offset = 0) => new Date(Date.now() + 330 * 60000 + offset * 86400000).toISOString().slice(0, 10)
 const num = (n: number) => n.toLocaleString("en-IN", { maximumFractionDigits: 1 })
@@ -66,6 +69,7 @@ export default function OutreachUsagePage() {
     const [dialog, setDialog] = useState<AccountId | null>(null)
     const [amount, setAmount] = useState("")
     const [saving, setSaving] = useState(false)
+      const { admin, isLoading } = useAuth();
     const reqId = useRef(0)
 
     useEffect(() => {
@@ -124,6 +128,8 @@ export default function OutreachUsagePage() {
                         </div>
                     </div>
                     <div className="flex flex-wrap items-center gap-2.5">
+                        {admin?.role === "administrator" && <ApiKeysButton onChange={() => setTick((t) => t + 1)} />}
+                      
                         <button type="button" className={outline} disabled={loading} onClick={() => setTick((t) => t + 1)}>
                             <RefreshCcw className={`h-4 w-4 ${loading ? "animate-spin" : ""}`} /> Refresh
                         </button>
@@ -152,6 +158,8 @@ export default function OutreachUsagePage() {
                     </p>
                 )}
                 {loading && !report && <div className="h-64 animate-pulse rounded-2xl border border-slate-200 bg-white" />}
+
+             
 
                 {report && (
                     <>
