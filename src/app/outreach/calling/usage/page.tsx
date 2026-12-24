@@ -110,7 +110,7 @@ export default function OutreachUsagePage() {
     const active = ACCOUNTS.find((a) => a.id === dialog)
 
     return (
-        <div className="min-h-full bg-slate-50/50">
+        <div className="min-h-full bg-white rounded-xl overflow-hidden">
             <Toaster position="top-right" />
 
             <div className="w-full border-b border-slate-200 bg-white px-4 py-5 sm:px-6">

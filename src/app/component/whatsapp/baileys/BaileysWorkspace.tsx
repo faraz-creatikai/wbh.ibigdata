@@ -328,19 +328,19 @@ export default function BaileysWorkspace({ account, isDisconnecting, onDisconnec
             {tab === "overview" && (
                 <div className="space-y-5">
                     <StatsRow stats={stats} />
-                     <RecentCampaigns
-                            scope="whatsapp"
-                            refreshKey={campaignsKey}
-                            onViewAll={() => setTab("campaigns")}
-                            onCreate={() => setDialog({ open: true, id: null })}
-                        />
-                  {/*   <div className="grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-5 items-start">
+                    <RecentCampaigns
+                        scope="whatsapp"
+                        refreshKey={campaignsKey}
+                        onViewAll={() => setTab("campaigns")}
+                        onCreate={() => setDialog({ open: true, id: null })}
+                    />
+                    {/*   <div className="grid grid-cols-1 xl:grid-cols-[1fr_340px] gap-5 items-start">
                        
                       
                     </div> */}
-                     <div className=" max-w-[400px]">
-                         <ChannelUsage stats={stats} />
-                     </div>
+                    <div className=" max-w-[400px]">
+                        <ChannelUsage stats={stats} />
+                    </div>
                 </div>
             )}
 

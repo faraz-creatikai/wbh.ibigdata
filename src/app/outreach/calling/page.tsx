@@ -986,6 +986,7 @@ export default function OutreachCallingPage() {
                             <div role="menu" className="absolute right-0 top-full z-40 mt-2 w-72 overflow-hidden rounded-2xl border border-slate-200 bg-white p-1.5 shadow-xl">
                                 {[
                                     { href: "/outreach/calling/agents", icon: Bot, tone: "bg-sky-50 text-sky-600", title: "Manage agents", sub: "Create and edit AI voice agents" },
+                                    { href: "/outreach/calling/campaigns", icon: Users, tone: "bg-sky-50 text-sky-600", title: "Calling campaigns", sub: "Call many customers automatically" },
                                     { href: "/outreach/calling/logs", icon: History, tone: "bg-violet-50 text-violet-600", title: "All call logs", sub: "Transcripts, recordings and status" },
                                     { href: "/outreach/calling/webhook", icon: Webhook, tone: "bg-emerald-50 text-emerald-600", title: "Call follow-ups", sub: "Auto WhatsApp / email after each call" },
                                     { href: "/outreach/calling/incoming", icon: PhoneIncoming, tone: "bg-amber-50 text-amber-600", title: "Incoming calls", sub: "Forward callbacks to your own number" },
