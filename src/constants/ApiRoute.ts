@@ -1,5 +1,5 @@
-export const BASE_URL = "https://apiwbh.ibigdata.in/api";
-export const API_URL = "https://apiwbh.ibigdata.in";
+export const BASE_URL = "https://apiedu.ibigdata.in/api";
+export const API_URL = "https://apiedu.ibigdata.in";
 
 //http://localhost:5000
 //https://apiwbh.ibigdata.in
@@ -29,14 +29,14 @@ export const API_ROUTES = {
     RADAR_CHART_STATS: `${BASE_URL}/customer/dashboard/radar-chart-stats`,
     GET_ALL: `${BASE_URL}/customer`,
     GET_CUSTOMER_FIELDS_VALUES: `${BASE_URL}/customer/get-customer-fields-values`,
-    GET_ALL_TOTAL: `${BASE_URL}/customer/all`,
+    GET_ALL_TOTAL: `${BASE_URL}/customer/all`,                                                                                                    
     GET_CUSTOMER_COUNT: `${BASE_URL}/customer/count`,
     GET_FAVOURITES_CUSTOMER: `${BASE_URL}/customer/favouriteS/all`,
     GET_TODAY_ALL: `${BASE_URL}/customer/today`,
     GET_BY_ID: (id: string) => `${BASE_URL}/customer/${id}`,
     GET_BY_PARAMS: (params: string) => `${BASE_URL}/customer?${params}`,
     CHECKDUPLICATES: `${BASE_URL}/customer/check-duplicates`,
-    ADD: `${BASE_URL}/customer`,
+    ADD: `${BASE_URL}/customer`,      
     UPDATE: (id: string) => `${BASE_URL}/customer/${id}`,
     DELETE: (id: string) => `${BASE_URL}/customer/${id}`,
     DELETEALL: `${BASE_URL}/customer`,
