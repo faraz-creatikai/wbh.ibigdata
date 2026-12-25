@@ -17,8 +17,6 @@ import MasterProtectedRoute from "@/app/component/MasterProtectedRoutes";
 import LeadStatus from "@/app/phonescreens/DashboardScreens/LeadStatus";
 import CampaignFilter from "@/app/phonescreens/DashboardScreens/CampaignFilter";
 
-/* import { getCampaigns, deleteCampaign } from "@/store/campaigns"; */ // you'll create these API helpers
-
 interface DeleteAllDialogDataInterface { }
 
 export default function CampaignPage() {
@@ -38,10 +36,7 @@ export default function CampaignPage() {
     // Fetch campaigns from API
     const fetchCampaigns = async () => {
         const data = await getCampaign();
-        if (data) setCampaigns(data);
-        /*  const data = [
-             {_id:"343", Name: "tesedfasdf;lkj as;dlfkj asdf", Status: "Active" }
-         ]; */
+        if (!data) return;
 
         const dataFormat = data.map((c: campaignGetDataInterface) => ({
             ...c,
@@ -58,26 +53,27 @@ export default function CampaignPage() {
     // Filtered campaigns
     const filteredCampaigns = useMemo(() => {
         return campaigns
-            .filter((c) => keyword === "" || c.Name.toLowerCase().includes(keyword.toLowerCase()))
+            .filter((c) => keyword === "" || c.Name.toLowerCase().includes(keyword.toLowerCase()));
     }, [campaigns, keyword]);
 
-
+    // Reset page & clear hidden selections when filter or limit changes
     useEffect(() => {
         setRowsPerTablePage(Number(limit));
         setCurrentTablePage(1);
-    }, [limit])
+        setSelectedCampaigns([]);
+    }, [limit, keyword]);
 
-    /* SELECT ALL HANDLER */
+    /* SELECT ALL HANDLER (Only toggles visible rows when explicitly clicked) */
     const handleSelectAll = () => {
         const allIds = currentRows.map((c) => c._id);
         setSelectedCampaigns((prev) =>
             allIds.every((id) => prev.includes(id))
-                ? prev.filter((id) => !allIds.includes(id)) // unselect all
-                : [...new Set([...prev, ...allIds])] // select all visible rows
+                ? prev.filter((id) => !allIds.includes(id))
+                : [...new Set([...prev, ...allIds])]
         );
     };
 
-    /* ✅ SELECT SINGLE ROW HANDLER */
+    /* SELECT SINGLE ROW HANDLER */
     const handleSelectRow = (id: string) => {
         setSelectedCampaigns((prev) =>
             prev.includes(id)
@@ -86,27 +82,39 @@ export default function CampaignPage() {
         );
     };
 
-    // Delete campaign
+    // Delete single campaign
     const handleDelete = async (data: DeleteDialogDataInterface | null) => {
-        if (!data) return;
+        if (!data || !data.id?.trim()) return;
         const res = await deleteCampaign(data.id);
         if (res) {
             toast.success("Campaign deleted successfully!");
             setIsDeleteDialogOpen(false);
             setDeleteDialogData(null);
+            setSelectedCampaigns((prev) => prev.filter((id) => id !== data.id));
             fetchCampaigns();
             return;
         }
         toast.error("Failed to delete campaign.");
     };
 
+    // Delete ONLY explicitly selected campaigns with valid IDs
     const handleDeleteAll = async () => {
-        if (filteredCampaigns.length === 0 || selectedCampaigns.length === 0) return;
-        const responses = await Promise.all(
-            selectedCampaigns.map((id) => deleteCampaign(id))
+        const validIds = selectedCampaigns.filter(
+            (id) => typeof id === "string" && id.trim() !== ""
         );
+
+        if (validIds.length === 0) {
+            toast.error("Please select at least one campaign to delete.");
+            setIsDeleteAllDialogOpen(false);
+            return;
+        }
+
+        const responses = await Promise.all(
+            validIds.map((id) => deleteCampaign(id))
+        );
+
         if (responses.every(Boolean)) {
-            toast.success("Selected campaigns deleted");
+            toast.success("Selected campaigns deleted successfully!");
             setIsDeleteAllDialogOpen(false);
             setDeleteAllDialogData(null);
             setSelectedCampaigns([]);
@@ -115,7 +123,6 @@ export default function CampaignPage() {
         }
         toast.error("Failed to delete some campaigns.");
     };
-
 
     // Edit campaign
     const handleEdit = (id?: string) => {
@@ -126,6 +133,7 @@ export default function CampaignPage() {
         setKeyword("");
         setLimit("10");
     };
+
     const totalTablePages = Math.ceil(filteredCampaigns.length / rowsPerTablePage);
     const indexOfLastRow = currentTablePage * rowsPerTablePage;
     const indexOfFirstRow = indexOfLastRow - rowsPerTablePage;
@@ -146,12 +154,10 @@ export default function CampaignPage() {
                 <CampaignFilter leadStatuses={campaigns.map((item) => ({ name: item.Name }))} />
             </div>
             <div className="min-h-[calc(100vh-56px)] overflow-auto max-md:py-10 max-sm:hidden">
-                {/* Header */}
-
-                {/* DELETE POPUP */}
+                {/* DELETE POPUPS */}
                 <DeleteDialog<DeleteDialogDataInterface>
                     isOpen={isDeleteDialogOpen}
-                    title="Are you sure you want to delete this followup?"
+                    title="Are you sure you want to delete this campaign?"
                     data={deleteDialogData}
                     onClose={() => {
                         setIsDeleteDialogOpen(false);
@@ -162,7 +168,7 @@ export default function CampaignPage() {
 
                 <DeleteDialog<DeleteAllDialogDataInterface>
                     isOpen={isDeleteAllDialogOpen}
-                    title="Are you sure you want to delete selected campaigns?"
+                    title={`Are you sure you want to delete ${selectedCampaigns.length} selected campaign(s)?`}
                     data={deleteAllDialogData}
                     onClose={() => {
                         setIsDeleteAllDialogOpen(false);
@@ -174,7 +180,6 @@ export default function CampaignPage() {
                 {/* Card Container */}
                 <div className="bg-white p-6 rounded-2xl shadow-lg border border-gray-200 relative">
                     <PageHeader title="Dashboard" subtitles={["Campaign"]} />
-                    {/* Add Button */}
 
                     <AddButton
                         url="/masters/campaign/add"
@@ -184,7 +189,6 @@ export default function CampaignPage() {
 
                     {/* Filter Form */}
                     <form className="w-full flex flex-wrap gap-6 items-end mb-6 mt-16">
-                        {/* Keyword */}
                         <div className="flex flex-col flex-1 w-60">
                             <label htmlFor="keyword" className="text-lg font-medium text-gray-900 pl-1">
                                 Keyword
@@ -199,7 +203,6 @@ export default function CampaignPage() {
                             />
                         </div>
 
-                        {/* Limit */}
                         <div className="flex flex-col w-40">
                             <label htmlFor="limit" className="text-lg font-medium text-gray-900 pl-1">
                                 Limit
@@ -216,7 +219,6 @@ export default function CampaignPage() {
                             </select>
                         </div>
 
-                        {/* Clear */}
                         <div className="flex gap-3 ml-auto">
                             <button
                                 type="button"
@@ -240,19 +242,16 @@ export default function CampaignPage() {
                                     type="button"
                                     className=" relative overflow-hidden py-[2px] group hover:bg-[var(--color-primary-lighter)] hover:text-white text-[var(--color-primary)] bg-[var(--color-primary-lighter)]  rounded-tr-sm rounded-br-sm  border-l-[3px] px-2 border-l-[var(--color-primary)] cursor-pointer"
                                     onClick={() => {
-                                        if (filteredCampaigns.length > 0) {
-                                            if (selectedCampaigns.length < 1) {
-                                                const firstPageIds = currentRows.map((c) => c._id);
-                                                setSelectedCampaigns(firstPageIds);
-                                            }
-
-                                            setIsDeleteAllDialogOpen(true);
-                                            setDeleteAllDialogData({});
+                                        if (selectedCampaigns.length === 0) {
+                                            toast.error("Please select at least one campaign to delete.");
+                                            return;
                                         }
+                                        setIsDeleteAllDialogOpen(true);
+                                        setDeleteAllDialogData({});
                                     }}
                                 >
                                     <div className=" absolute top-0 left-0 z-0 h-full bg-[var(--color-primary)] w-0 group-hover:w-full transition-all duration-300 "></div>
-                                    <span className="relative ">Delete All</span>
+                                    <span className="relative ">Delete Selected</span>
                                 </button>
                             </div>
                         </div>
@@ -260,7 +259,6 @@ export default function CampaignPage() {
                         <table className="table-auto w-full border-collapse text-sm border border-gray-200">
                             <thead className="bg-[var(--color-primary)] text-white">
                                 <tr className="flex justify-between items-center w-full">
-                                    {/* Left section (Checkbox + S.No + Name) */}
                                     <th className="flex items-center gap-10 px-8 py-3 border border-[var(--color-secondary-dark)] text-left w-1/2">
                                         <p className="w-[30px]">
                                             <input
@@ -278,7 +276,6 @@ export default function CampaignPage() {
                                         <p className="w-[200px] text-left">Name</p>
                                     </th>
 
-                                    {/* Right section (Status + Action) */}
                                     <th className="flex items-center gap-10 px-8 py-3 border border-[var(--color-secondary-dark)] text-left w-1/2 justify-end">
                                         <p className="w-[120px] text-left">Status</p>
                                         <p className="w-[120px] text-left">Action</p>
@@ -293,7 +290,6 @@ export default function CampaignPage() {
                                             key={c._id || i}
                                             className="border-t flex justify-between items-center w-full hover:bg-[#f7f6f3] transition-all duration-200"
                                         >
-                                            {/* Left section (Checkbox + S.No + Name) */}
                                             <td className="flex items-center gap-10 px-8 py-3  w-1/2">
                                                 <p className="w-[30px]">
                                                     <input
@@ -306,7 +302,6 @@ export default function CampaignPage() {
                                                 <p className="w-[200px] font-semibold">{c.Name}</p>
                                             </td>
 
-                                            {/* Right section (Status + Action) */}
                                             <td className="flex items-center gap-10 px-8 py-3 w-1/2 justify-end">
                                                 <div className="w-[120px]">
                                                     <span
