@@ -45,6 +45,7 @@ export interface CreateOutreachAgentPayload {
   maxCallDurationSec?: number | string | null
   transferNumber?: string | null
   transferAfterSec?: number | string | null
+  leadFields?: string[] | null
 }
 
 export interface UpdateOutreachAgentPayload {

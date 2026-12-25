@@ -12,6 +12,7 @@ import {
     CreateOutreachAgentPayload, OutreachCallLog, OutreachTranscriptTurn, OutreachVoice,
 } from "@/store/outreachcalling/outreachcalling.interface"
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE } from "@/app/utils/countryCodes"
+import LeadFieldsSection, { cleanLeadFields } from "./LeadFieldsSection"
 
 const LIST = "/outreach/calling/agents"
 const MODEL = "sarvam-105b-conversations"
@@ -57,6 +58,7 @@ const TRF_P = "- TRANSFER TO A HUMAN when: ", TRF_S = " -> finish your reply wit
 const EMPTY = {
     name: "", language: "hinglish", ttsVoiceId: "", greetingMessage: "", systemPrompt: "",
     endOn: false, endWhen: "", maxSec: "", trfOn: false, trfWhen: "", trfNumber: "", trfSec: "",
+    leadFields: [] as string[],
 }
 type Form = typeof EMPTY
 
@@ -76,6 +78,7 @@ const fromAgent = (a: any): Form => {
         maxSec: String(a.maxCallDurationSec ?? ""),
         trfOn: !!a.transferNumber, trfWhen: grab(TRF_P, TRF_S),
         trfNumber: a.transferNumber || "", trfSec: String(a.transferAfterSec ?? ""),
+        leadFields: cleanLeadFields(a.leadFields),
     }
 }
 
@@ -100,6 +103,7 @@ const toPayload = (f: Form): string | CreateOutreachAgentPayload => {
         greetingMessage: f.greetingMessage.trim() || null,
         systemPrompt: lines.length ? `${base}\n\n${START}\n${lines.join("\n")}\n${END}` : base,
         maxCallDurationSec: maxSec, transferNumber: num || null, transferAfterSec: trfSec,
+        leadFields: f.leadFields,
     }
 }
 
@@ -589,6 +593,7 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
                             <textarea rows={12} className={`${input} resize-y leading-relaxed`} value={form.systemPrompt} onChange={(e) => set({ systemPrompt: e.target.value })} placeholder="You are Priya, a polite real estate advisor. Ask about budget and preferred locality..." />
                         </Field>
                     </Section>
+                    <LeadFieldsSection value={form.leadFields} onChange={(leadFields) => set({ leadFields })} />
 
                     <Section icon={Settings2} title="Call actions" sub="Optional. Decide when a call ends or moves to your team.">
                         <Action icon={PhoneOff} tone="bg-amber-50 text-amber-600" title="End call" sub="Agent says goodbye, then hangs up" on={form.endOn} onChange={(endOn) => set({ endOn })}>
