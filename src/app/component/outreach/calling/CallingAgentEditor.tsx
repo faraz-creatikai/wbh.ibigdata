@@ -13,6 +13,7 @@ import {
 } from "@/store/outreachcalling/outreachcalling.interface"
 import { COUNTRY_CODES, DEFAULT_COUNTRY_CODE } from "@/app/utils/countryCodes"
 import LeadFieldsSection, { cleanLeadFields } from "./LeadFieldsSection"
+import GreetingField from "./GreetingField"
 
 const LIST = "/outreach/calling/agents"
 const MODEL = "sarvam-105b-conversations"
@@ -532,17 +533,17 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
 
 
     const changeLanguage = (language: string) => {
-    const wantEn = language === "en"
-    const isEn = (v: OutreachVoice) => v.language.toLowerCase().startsWith("en")
-    const cur = voices.find((v) => v.id === form.ttsVoiceId)
-    let ttsVoiceId = form.ttsVoiceId
-    if (!cur || isEn(cur) !== wantEn) {
-        const sibling = cur && voices.find((v) => v.name === cur.name && isEn(v) === wantEn)
-        const any = voices.find((v) => isEn(v) === wantEn)
-        ttsVoiceId = (sibling || any)?.id || ttsVoiceId
+        const wantEn = language === "en"
+        const isEn = (v: OutreachVoice) => v.language.toLowerCase().startsWith("en")
+        const cur = voices.find((v) => v.id === form.ttsVoiceId)
+        let ttsVoiceId = form.ttsVoiceId
+        if (!cur || isEn(cur) !== wantEn) {
+            const sibling = cur && voices.find((v) => v.name === cur.name && isEn(v) === wantEn)
+            const any = voices.find((v) => isEn(v) === wantEn)
+            ttsVoiceId = (sibling || any)?.id || ttsVoiceId
+        }
+        set({ language, ttsVoiceId })
     }
-    set({ language, ttsVoiceId })
-}
 
     return (
         <div className="min-h-screen bg-white text-slate-900 rounded-2xl overflow-hidden">
@@ -586,9 +587,11 @@ export default function CallingAgentEditor({ agentId }: { agentId?: string }) {
                     </Section>
 
                     <Section icon={MessageSquare} title="Conversation" sub="The first line and the rules the agent follows.">
-                        <Field label="Opening greeting" hint="Spoken as soon as the call connects.">
+                        {/*  <Field label="Opening greeting" hint="Spoken as soon as the call connects.">
                            <input className={input} value={form.greetingMessage} onChange={(e) => set({ greetingMessage: e.target.value })} placeholder={form.language === "en" ? "Hello! This is Priya calling about your property enquiry..." : "Namaste! Main Priya bol rahi hoon..."} />
-                        </Field>
+                        </Field> */}
+                        <GreetingField value={form.greetingMessage} language={form.language} leadFields={form.leadFields} inputClass={input}
+                            onChange={(greetingMessage, leadFields) => set({ greetingMessage, leadFields: cleanLeadFields(leadFields) })} />
                         <Field label="System prompt" hint={`${form.systemPrompt.length} characters. Ask for 1–2 sentence replies for natural pacing.`}>
                             <textarea rows={12} className={`${input} resize-y leading-relaxed`} value={form.systemPrompt} onChange={(e) => set({ systemPrompt: e.target.value })} placeholder="You are Priya, a polite real estate advisor. Ask about budget and preferred locality..." />
                         </Field>

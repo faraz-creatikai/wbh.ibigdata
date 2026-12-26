@@ -69,7 +69,7 @@ const actionItems: ActionItem[] = [
         triggerEvent: "enrolled_leads",
     },
   },
-  {
+/*   {
     id: "form-submitted",
     title: "Form Submitted",
     description: "When a lead submits a form",
@@ -107,7 +107,7 @@ const actionItems: ActionItem[] = [
     config: {
       triggerEvent: "field_updated",
     },
-  },
+  }, */
   {
     id: "whatsapp-baileys",
     title: "WhatsApp (Baileys)",
@@ -204,7 +204,7 @@ const actionItems: ActionItem[] = [
       value: "Interested",
     },
   },
-  {
+/*   {
     id: "assign-user",
     title: "Assign to User",
     description: "Assign the lead to a teammate",
@@ -216,7 +216,7 @@ const actionItems: ActionItem[] = [
     config: {
       assignee: "Property Sales Team",
     },
-  },
+  }, */
     {
     id: "ai-agent",
     title: "AI Agent",
