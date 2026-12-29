@@ -5,7 +5,7 @@
  *  - search + filters go to the same GET /customer endpoint your customer screen uses
  *  - server-side pagination (Skip / Limit)
  *  - selection is kept across pages and filters (it lives in the parent as a Map)
- *  - "Select all matching" adds up to the campaign cap in one go
+ *  - "Select page" / "Deselect page" acts only on the rows visible on the current page
  *  - "Selected" view lets you review / remove picks
  *
  * FIX: when editing a campaign only the customer IDs are known (Map value = null). Names used to be filled in
@@ -37,7 +37,7 @@ interface Props {
 
 type Row = CustomerLite & { unknown?: boolean };
 
-const RESOLVE_PAGE_SIZE = 500; // same size "Select all matching" already uses
+const RESOLVE_PAGE_SIZE = 500;
 const RESOLVE_MAX_PAGES = 20; // safety stop
 
 const placeholder = (id: string, notFound: boolean): Row => ({
@@ -69,6 +69,11 @@ const FILTER_FIELDS: { key: keyof CustomerFilters; label: string; placeholder: s
 const tempTone = (t: string) =>
   /hot/i.test(t) ? "bg-red-100 text-red-800" : /warm/i.test(t) ? "bg-amber-100 text-amber-800" : /cold/i.test(t) ? "bg-sky-100 text-sky-800" : "bg-slate-100 text-slate-700";
 
+const hasEmail = (email?: string | null) => {
+  const v = (email ?? "").trim().toLowerCase();
+  return v !== "" && v !== "n/a";
+};
+
 const getPhoneEligibility = (cc?: string | null, num?: string): "valid" | "invalid" | null => {
   if (!num || num === "Forbidden") return null;
   const cleanNum = num.replace(/\D/g, "");
@@ -86,6 +91,8 @@ const getPhoneEligibility = (cc?: string | null, num?: string): "valid" | "inval
   const totalDigits = cleanCc.length + cleanNum.length;
   return cleanNum.length >= 6 && totalDigits >= 8 && totalDigits <= 15 ? "valid" : "invalid";
 };
+
+const WA_HELP = "“WA Likely” means the number has a valid mobile format. It does not confirm a WhatsApp account.";
 
 const WhatsAppBadge = ({ status }: { status: "valid" | "invalid" | null }) => {
   if (status === "valid") {
@@ -126,8 +133,8 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "info" | "warn"; text: string } | null>(null);
-  const [bulkBusy, setBulkBusy] = useState(false);
   const [lookupTick, setLookupTick] = useState(0);
+  const [hideNoEmail, setHideNoEmail] = useState(false);
   const reqId = useRef(0);
   const selectedRef = useRef(selected);
   selectedRef.current = selected;
@@ -217,7 +224,10 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
 
   const baseRows: Row[] = view === "all" ? data.items : selectedRows.slice((curSelPage - 1) * limit, curSelPage * limit);
   const lt = useLeadTracking(baseRows.map((r) => r.id));
-  const rows: Row[] = view === "all" ? lt.filter(baseRows) : baseRows; // "Selected" tab always shows everyone
+
+  const trackedRows: Row[] = view === "all" ? lt.filter(baseRows) : baseRows; // "Selected" tab always shows everyone
+  const rows: Row[] = view === "all" && hideNoEmail ? trackedRows.filter((c) => hasEmail(c.Email)) : trackedRows;
+  const emailHidden = trackedRows.length - rows.length;
 
   /* ───── filters ───── */
   const setFilter = <K extends keyof CustomerFilters>(key: K, value: CustomerFilters[K]) => {
@@ -249,11 +259,15 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
 
   const pageAll = rows.length > 0 && rows.every((r) => selected.has(r.id));
   const pageSome = rows.some((r) => selected.has(r.id));
+  // At the campaign limit a page can never become fully selected, so a partly selected page must deselect
+  const willDeselect = pageAll || (pageSome && selected.size >= max);
+  const pageBusy = view === "all" && loading; // rows on screen still belong to the previous page
 
   const togglePage = () => {
+    if (pageBusy) return;
     const next = new Map(selected);
     let capped = false;
-    if (pageAll) rows.forEach((r) => next.delete(r.id));
+    if (willDeselect) rows.forEach((r) => next.delete(r.id));
     else
       for (const r of rows) {
         if (next.has(r.id)) continue;
@@ -266,32 +280,6 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
     if (capped) capNotice();
     else setNotice(null);
     onChange(next);
-  };
-
-  const selectAllMatching = async () => {
-    if (selected.size >= max) return capNotice();
-    setBulkBusy(true);
-    setNotice(null);
-    const r = await fetchCustomerPage(debounced, 1, max);
-    setBulkBusy(false);
-    if (!r.ok) return setNotice({ tone: "warn", text: r.error.message });
-
-    const next = new Map(selected);
-    let added = 0;
-    for (const c of await lt.dropContacted(r.data.items)) {
-      if (next.get(c.id) === null) next.set(c.id, c);
-      else if (!next.has(c.id)) {
-        if (next.size >= max) break;
-        next.set(c.id, c);
-        added++;
-      }
-    }
-    onChange(next);
-    const more = (r.data.total ?? 0) > r.data.items.length || r.data.items.some((c) => !next.has(c.id));
-    setNotice({
-      tone: more ? "warn" : "info",
-      text: `Added ${added} customer${added === 1 ? "" : "s"}.${more ? ` Only the first ${max} matches fit in one campaign. Narrow the filters to pick the rest.` : ""}`,
-    });
   };
 
   const clearAll = () => {
@@ -436,21 +424,27 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
             </div>
           )}
 
-          <div className="flex flex-wrap items-center justify-between gap-2 text-sm">
-            <div className="flex flex-wrap items-center gap-2">
-              <p className="text-slate-600">
-                {loading && data.items.length === 0 ? "Loading customers…" : total !== null ? `${total} customer${total === 1 ? "" : "s"} match` : "Customers"}
-              </p>
-              <span className="text-xs text-slate-400">• “WA Likely” indicates valid mobile syntax (not live account verification)</span>
+          {/* one compact row: count and email filter on the left, page selection on the right */}
+          <div className="flex items-center justify-between gap-3 text-sm">
+            <div className="flex min-w-0 items-center gap-4">
+              {(total !== null || loading) && (
+                <p className="truncate text-slate-600">
+                  {total === null || (loading && data.items.length === 0) ? "Loading…" : `${total} customer${total === 1 ? "" : "s"}`}
+                </p>
+              )}
+              <label className="flex cursor-pointer items-center gap-2 whitespace-nowrap text-slate-700">
+                <input type="checkbox" className={checkboxCls} checked={hideNoEmail} onChange={(e) => setHideNoEmail(e.target.checked)} />
+                With email only
+                {hideNoEmail && emailHidden > 0 && <span className="text-xs text-slate-500">({emailHidden} hidden)</span>}
+              </label>
             </div>
             <button
               type="button"
-              className="inline-flex cursor-pointer items-center gap-2 font-medium text-[var(--color-primary-dark)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
-              onClick={selectAllMatching}
-              disabled={bulkBusy || loading || data.items.length === 0}
+              className="shrink-0 cursor-pointer whitespace-nowrap font-medium text-[var(--color-primary-dark)] hover:underline disabled:cursor-not-allowed disabled:opacity-50"
+              onClick={togglePage}
+              disabled={pageBusy || rows.length === 0}
             >
-              {bulkBusy && <Spinner />}
-              {total !== null ? `Select all ${Math.min(total, max)} matching` : "Select all matching"}
+              {willDeselect ? "Deselect this page" : "Select this page"}
             </button>
           </div>
         </div>
@@ -474,13 +468,18 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
                     if (el) el.indeterminate = pageSome && !pageAll;
                   }}
                   onChange={togglePage}
-                  disabled={rows.length === 0}
-                  aria-label={pageAll ? "Unselect everyone on this page" : "Select everyone on this page"}
+                  disabled={pageBusy || rows.length === 0}
+                  aria-label={willDeselect ? "Deselect everyone on this page" : "Select everyone on this page"}
                 />
               </th>
               {["Name", "Phone", "Email", "City", "Source campaign", "Outreach history"].map((h) => (
                 <th key={h} className="px-3 py-2.5 font-medium">
                   {h}
+                  {h === "Phone" && (
+                    <span title={WA_HELP} aria-label={WA_HELP} tabIndex={0} className="ml-1.5 inline-flex h-4 w-4 cursor-help items-center justify-center rounded-full border border-slate-300 text-[10px] text-slate-500">
+                      i
+                    </span>
+                  )}
                 </th>
               ))}
             </tr>
@@ -525,6 +524,8 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
               <Spinner className="h-5 w-5" />
             ) : view === "selected" ? (
               <>Nobody selected yet. Switch to “All customers” and tick the people you want to reach.</>
+            ) : emailHidden > 0 ? (
+              <>Everyone on this page has no email. Try another page or untick “With email only”.</>
             ) : lt.hide.length > 0 && !lt.loading && data.items.length > 0 ? (
               <>
                 Every customer on this page was already contacted on the selected channels. Go to the next page, or
