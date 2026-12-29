@@ -4,7 +4,7 @@
  * Small shared pieces for the campaign dialog, customer picker and template picker.
  * Styling matches your email channel page (slate neutrals + your --color-primary variables).
  */
-import { useEffect, useState, type ReactNode } from "react";
+import { useEffect, useId, useState, type ReactNode } from "react";
 
 export const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
 
@@ -120,7 +120,7 @@ export const Pagination = ({
   itemCount,
   onPage,
   onLimit,
-  limits = [10, 25, 50],
+  limits = [10, 25, 50, 100],
   disabled,
 }: {
   page: number;
@@ -133,12 +133,30 @@ export const Pagination = ({
   limits?: number[];
   disabled?: boolean;
 }) => {
+  const jumpId = useId();
   const totalPages = total !== null ? Math.max(1, Math.ceil(total / limit)) : null;
   const canNext = totalPages !== null ? page < totalPages : !!hasMore;
   const from = itemCount === 0 ? 0 : (page - 1) * limit + 1;
   const to = (page - 1) * limit + itemCount;
   const navBtn =
     "flex h-8 min-w-8 items-center justify-center rounded-md px-2 text-sm cursor-pointer disabled:cursor-not-allowed disabled:opacity-40 " + focusRing;
+
+  const [jump, setJump] = useState(String(page));
+
+  useEffect(() => {
+    setJump(String(page));
+  }, [page]);
+
+  const handleJump = () => {
+    const parsed = parseInt(jump, 10);
+    if (Number.isNaN(parsed)) {
+      setJump(String(page));
+      return;
+    }
+    const target = totalPages !== null ? Math.min(Math.max(1, parsed), totalPages) : Math.max(1, parsed);
+    setJump(String(target));
+    if (target !== page) onPage(target);
+  };
 
   return (
     <div className="flex flex-wrap items-center justify-between gap-3 text-sm text-slate-600">
@@ -163,36 +181,86 @@ export const Pagination = ({
         )}
       </div>
 
-      <nav className="flex items-center gap-1" aria-label="Pagination">
-        <button type="button" className={cx(navBtn, "text-slate-700 hover:bg-slate-100")} onClick={() => onPage(page - 1)} disabled={disabled || page <= 1} aria-label="Previous page">
-          <Icon d={ICONS.chevL} />
-        </button>
-        {totalPages !== null ? (
-          pageWindow(page, totalPages).map((p, i) =>
-            p === "gap" ? (
-              <span key={`gap-${i}`} className="px-1 text-slate-400">
-                …
-              </span>
-            ) : (
-              <button
-                key={p}
-                type="button"
-                onClick={() => onPage(p)}
-                disabled={disabled}
-                aria-current={p === page ? "page" : undefined}
-                className={cx(navBtn, p === page ? "bg-[var(--color-primary)] font-medium text-white" : "text-slate-700 hover:bg-slate-100")}
-              >
-                {p}
-              </button>
+      <div className="flex flex-wrap items-center gap-3">
+        <nav className="flex items-center gap-1" aria-label="Pagination">
+          <button
+            type="button"
+            className={cx(navBtn, "text-slate-700 hover:bg-slate-100")}
+            onClick={() => onPage(page - 1)}
+            disabled={disabled || page <= 1}
+            aria-label="Previous page"
+          >
+            <Icon d={ICONS.chevL} />
+          </button>
+          {totalPages !== null ? (
+            pageWindow(page, totalPages).map((p, i) =>
+              p === "gap" ? (
+                <span key={`gap-${i}`} className="px-1 text-slate-400">
+                  …
+                </span>
+              ) : (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => onPage(p)}
+                  disabled={disabled}
+                  aria-current={p === page ? "page" : undefined}
+                  className={cx(navBtn, p === page ? "bg-[var(--color-primary)] font-medium text-white" : "text-slate-700 hover:bg-slate-100")}
+                >
+                  {p}
+                </button>
+              )
             )
-          )
-        ) : (
-          <span className="px-2 text-slate-700">Page {page}</span>
+          ) : (
+            <span className="px-2 text-slate-700">Page {page}</span>
+          )}
+          <button
+            type="button"
+            className={cx(navBtn, "text-slate-700 hover:bg-slate-100")}
+            onClick={() => onPage(page + 1)}
+            disabled={disabled || !canNext}
+            aria-label="Next page"
+          >
+            <Icon d={ICONS.chevR} />
+          </button>
+        </nav>
+
+        {(totalPages === null || totalPages > 1) && (
+          <div className="flex items-center gap-1.5 text-xs">
+            <label htmlFor={jumpId} className="text-slate-600">
+              Go to
+            </label>
+            <input
+              id={jumpId}
+              type="number"
+              min={1}
+              max={totalPages ?? undefined}
+              value={jump}
+              onChange={(e) => setJump(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === "Enter") {
+                  e.preventDefault();
+                  handleJump();
+                }
+              }}
+              disabled={disabled}
+              className="w-16 rounded-md border border-slate-300 bg-white px-2 py-1 text-xs text-slate-800 focus:border-[var(--color-primary)] focus:outline-none focus:ring-2 focus:ring-[var(--color-primary)]/25 disabled:bg-slate-50"
+            />
+            {totalPages !== null && <span className="text-slate-500">/ {totalPages}</span>}
+            <button
+              type="button"
+              onClick={handleJump}
+              disabled={disabled}
+              className={cx(
+                "rounded-md border border-slate-300 bg-white px-2 py-1 text-xs font-medium text-slate-700 hover:bg-slate-50 disabled:cursor-not-allowed disabled:opacity-40 cursor-pointer",
+                focusRing
+              )}
+            >
+              Go
+            </button>
+          </div>
         )}
-        <button type="button" className={cx(navBtn, "text-slate-700 hover:bg-slate-100")} onClick={() => onPage(page + 1)} disabled={disabled || !canNext} aria-label="Next page">
-          <Icon d={ICONS.chevR} />
-        </button>
-      </nav>
+      </div>
     </div>
   );
 };

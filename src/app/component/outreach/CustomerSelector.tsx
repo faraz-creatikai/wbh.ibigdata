@@ -14,6 +14,7 @@
  * stored in the selection (that used to block the lookup for that row for good).
  */
 import { useEffect, useMemo, useRef, useState } from "react";
+import { getCustomerCount } from "@/store/customer";
 import { fetchCustomerPage } from "@/store/masters/outreachcampaign/outreachcampaign";
 import {
   EMPTY_CUSTOMER_FILTERS,
@@ -130,6 +131,7 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
   const [selPage, setSelPage] = useState(1);
   const [limit, setLimit] = useState(25);
   const [data, setData] = useState<CustomerPage>({ items: [], total: 0, hasMore: false });
+  const [fallbackTotal, setFallbackTotal] = useState<number | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<{ tone: "info" | "warn"; text: string } | null>(null);
@@ -147,6 +149,17 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
     return () => {
       mounted.current = false;
     };
+  }, []);
+
+  /* ───── backend total count fallback (when unfiltered & fetchCustomerPage returns total: null) ───── */
+  useEffect(() => {
+    getCustomerCount()
+      .then((res) => {
+        if (mounted.current && typeof res?.totalCount === "number") {
+          setFallbackTotal(res.totalCount);
+        }
+      })
+      .catch(() => {});
   }, []);
 
   /* ───── load a page ───── */
@@ -304,7 +317,8 @@ export default function CustomerSelector({ selected, onChange, max = MAX_CAMPAIG
     c.Email ? c.Email : needsEmail && !c.unknown ? <span className="text-amber-700">No email</span> : <span className="text-slate-400">—</span>;
 
   const pct = Math.min(100, Math.round((selected.size / max) * 100));
-  const total = data.total;
+  const hasActiveQuery = activeFilterCount > 0 || filters.keyword.trim() !== "";
+  const total = data.total ?? (!hasActiveQuery ? fallbackTotal : null);
 
   return (
     <div className="space-y-4">
