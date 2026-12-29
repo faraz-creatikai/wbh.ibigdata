@@ -95,6 +95,7 @@ export const API_ROUTES = {
       `${BASE_URL}/journey/${id}/enrollments/${enrollmentId}`,
     CANCEL_ENROLLMENT: (id: string, enrollmentId: string) =>
       `${BASE_URL}/journey/${id}/enrollments/${enrollmentId}`,
+    CALLING_AGENTS: `${BASE_URL}/outreach-calling/agents?activeOnly=true`,
   },
   COMPANYPROJECTS: {
     GET_ALL: `${BASE_URL}/com/pro`,

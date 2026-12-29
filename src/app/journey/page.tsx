@@ -34,7 +34,7 @@ import { apiRequest } from "@/lib/journeyApi";
 import { getFilteredCustomer } from "@/store/customer";
 import { API_ROUTES } from "@/constants/ApiRoute";
 
-const PAGE_SIZE = 5;
+const PAGE_SIZE = 10;
 const DEFAULT_CONTACT_LIMIT = 20;
 const CONTACT_LIMIT_OPTIONS = [10, 20, 50, 100];
 
@@ -189,6 +189,7 @@ function mapApiJourney(
 
     if (node.type === "email") channels.add("email");
     if (node.type === "sms") channels.add("sms");
+    if (node.type === "calling") channels.add("ai_calling");
   });
 
   const triggerNode = nodes.find((node) => node.type === "trigger");

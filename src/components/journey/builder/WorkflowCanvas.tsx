@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useCallback } from "react";
@@ -35,6 +34,7 @@ import DelayNode from "./nodes/DelayNode";
 import WhatsAppNode from "./nodes/WhatsAppNode";
 import EmailNode from "./nodes/EmailNode";
 import SMSNode from "./nodes/SMSNode";
+import CallingNode from "./nodes/CallingNode";
 import ConditionNode from "./nodes/ConditionNode";
 import AssignUserNode from "./nodes/AssignUserNode";
 import AIAgentNode from "./nodes/AIAgentNode";
@@ -50,6 +50,7 @@ const nodeTypes = {
   whatsapp: WhatsAppNode,
   email: EmailNode,
   sms: SMSNode,
+  calling: CallingNode,
   condition: ConditionNode,
   assign: AssignUserNode,
   ai_agent: AIAgentNode,
@@ -318,6 +319,8 @@ function WorkflowCanvasInner(props: WorkflowCanvasProps) {
             if (node.type === "trigger") return "#34D399";
 
             if (node.type === "whatsapp") return "#16A34A";
+
+            if (node.type === "calling") return "#3B82F6";
 
             if (
               node.type === "email" ||

@@ -23,6 +23,10 @@ import {
 import { Banner, ICONS, Icon, Pagination, Spinner, btnSecondary, cx, focusRing, inputCls } from "./CampaignUi";
 import PanelShell from "./PanelShell";
 import { pct as share } from "./useChannelStats"; // not "pct": RunDetail has its own local `pct` (progress bar)
+import CustomerViewDialog from "../popups/CustomerviewDialog";
+import CopyButton from "../buttons/CopyButton";
+import { exportRunLeads } from "./exportRunLeads";
+import toast from "react-hot-toast";
 
 interface Props {
   campaign: { id: string; name: string; channels: CampaignChannel[] };
@@ -374,45 +378,78 @@ const detailText = (l: LogItem) => {
 };
 
 /** One customer: name + the contact that matters for the channels used + each channel's numbers; expands into every message. */
+/** One customer: name, contact, small status chips and a View button; expands into every message. */
 function CustomerCard({ g, defaultOpen }: { g: CustomerGroup; defaultOpen: boolean }) {
   const [open, setOpen] = useState(defaultOpen);
+  const [viewing, setViewing] = useState(false);
   const hasFailure = g.stats.failed > 0;
   const usesEmail = g.rows.some((r) => profileOf(r.channel).id === "email");
   const usesWhatsApp = g.rows.some((r) => profileOf(r.channel).id === "whatsapp");
 
   return (
     <li className={cx("overflow-hidden rounded-xl border bg-white", hasFailure ? "border-red-200" : "border-slate-200")}>
-      <button
-        type="button"
-        aria-expanded={open}
-        onClick={() => setOpen((o) => !o)}
-        className={cx("flex w-full cursor-pointer flex-col gap-3 px-4 py-3 text-left hover:bg-slate-50 lg:flex-row lg:items-center", focusRing)}
-      >
-        <div className="flex min-w-0 items-center gap-3 lg:w-72 lg:shrink-0">
+      <div className="flex items-start gap-3 px-4 py-3">
+        <div onClick={() => setOpen((o) => !o)} className="flex min-w-0 flex-1 cursor-pointer items-start gap-3">
           <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-[var(--color-primary-lighter)] text-sm font-semibold text-[var(--color-primary-darker)]">
             {initials(g.name)}
           </span>
-          <div className="min-w-0">
-            <p className="truncate font-medium text-slate-900">{g.name}</p>
-            {usesEmail && g.email && (
-              <p className="flex items-center gap-1 truncate text-xs text-slate-500">
-                <Icon d={P.mail} className="h-3 w-3 shrink-0" /> {g.email}
-              </p>
-            )}
-            {usesWhatsApp && g.phone && (
-              <p className="flex items-center gap-1 truncate text-xs text-slate-500">
-                <Icon d={P.phone} className="h-3 w-3 shrink-0" /> {g.phone}
-              </p>
-            )}
+          <div className="min-w-0 flex-1">
+            <p className="truncate font-medium text-slate-900" title={g.name}>{g.name}</p>
+            <div className="flex flex-wrap gap-x-3 text-xs text-slate-500">
+              {g.email && (
+                <span className="flex min-w-0 items-center gap-1">
+                  <Icon d={P.mail} className="h-3 w-3 shrink-0" /> <span className="truncate">{g.email}</span>
+                  <CopyButton text={g.email} label="email" />
+                </span>
+              )}
+              {g.phone && (
+                <span className="flex items-center gap-1">
+                  <Icon d={P.phone} className="h-3 w-3 shrink-0" /> {g.phone}
+                   <CopyButton text={g.phone} label="phone" />
+                </span>
+              )}
+            </div>
+
+            {g.rows.map((r) => {
+              const p = profileOf(r.channel);
+              return (
+                <div key={r.channel} className="mt-2 flex flex-wrap items-center gap-1.5">
+                  {g.rows.length > 1 && (
+                    <span className="w-20 text-xs font-medium text-slate-600">{CHANNEL_NAME[r.channel] ?? p.name}</span>
+                  )}
+                  {p.metrics.map((m) => {
+                    const na = r.untracked && p.na.includes(m.key);
+                    const n = r.stats[m.key];
+                    return (
+                      <span
+                        key={m.key}
+                        title={na ? "No tracking data for this run" : m.hint}
+                        className={cx("inline-flex items-center gap-1 whitespace-nowrap rounded-md px-2 py-0.5 text-xs", n > 0 && !na ? m.on : "bg-slate-50 text-slate-400")}
+                      >
+                        <Icon d={m.icon} className="h-3 w-3 shrink-0" />
+                        {m.label}
+                        <span className="font-semibold tabular-nums">{na ? "—" : n}</span>
+                      </span>
+                    );
+                  })}
+                </div>
+              );
+            })}
           </div>
         </div>
 
-        <div className="min-w-0 flex-1">
-          <ChannelStrips rows={g.rows} compact />
-        </div>
-
-        <Icon d={P.down} className={cx("hidden h-5 w-5 shrink-0 text-slate-400 transition-transform motion-reduce:transition-none lg:block", open && "rotate-180")} />
-      </button>
+        <button type="button" onClick={() => setViewing(true)} className={cx(btnSecondary, "inline-flex shrink-0 items-center gap-1.5 !px-3 !py-1.5 text-sm")}>
+          <Icon d={P.eye} className="h-4 w-4" /> View
+        </button>
+        <button
+          type="button"
+          aria-label={open ? "Hide messages" : "Show messages"}
+          onClick={() => setOpen((o) => !o)}
+          className={cx("shrink-0 cursor-pointer rounded-md p-1.5 text-slate-400 hover:bg-slate-100", focusRing)}
+        >
+          <Icon d={P.down} className={cx("h-5 w-5 transition-transform motion-reduce:transition-none", open && "rotate-180")} />
+        </button>
+      </div>
 
       {open && (
         <div className="border-t border-slate-100 bg-slate-50/60">
@@ -438,6 +475,8 @@ function CustomerCard({ g, defaultOpen }: { g: CustomerGroup; defaultOpen: boole
           </ul>
         </div>
       )}
+
+      {viewing && <CustomerViewDialog isOpen customerId={g.id} onClose={() => setViewing(false)} />}
     </li>
   );
 }
@@ -457,6 +496,19 @@ function RunDetail({ campaign, runId, onBack, onChanged }: { campaign: Props["ca
   const [cancelBusy, setCancelBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const reqId = useRef(0);
+
+  const [exporting, setExporting] = useState(false);
+
+const exportLeads = async () => {
+  setExporting(true);
+  try {
+    const n = await exportRunLeads(campaign.id, runId, campaign.name);
+    toast.success(`${n} leads exported`);
+  } catch (e) {
+    toast.error(e instanceof Error ? e.message : "Export failed");
+  }
+  setExporting(false);
+};
 
   useEffect(() => {
     const id = ++reqId.current;
@@ -593,6 +645,9 @@ function RunDetail({ campaign, runId, onBack, onChanged }: { campaign: Props["ca
                     ))}
                   </select>
                 )}
+                <button type="button" className={cx(btnSecondary, "!px-3 !py-2")} onClick={exportLeads} disabled={exporting}>
+  {exporting ? "Exporting…" : "Export"}
+</button>
                 <button type="button" className={cx(btnSecondary, "!px-3 !py-2")} onClick={() => setTick((n) => n + 1)} aria-label="Refresh">
                   <Icon d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5" />
                 </button>

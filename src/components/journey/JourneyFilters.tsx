@@ -63,6 +63,7 @@ export default function JourneyFilters({
               <option value="meta_whatsapp">Meta WhatsApp</option>
               <option value="email">Email</option>
               <option value="sms">SMS</option>
+              <option value="ai_calling">AI Calling</option>
             </select>
           </label>
 

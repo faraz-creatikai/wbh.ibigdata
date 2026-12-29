@@ -4,6 +4,7 @@ export type JourneyChannel =
   | "baileys_whatsapp"
   | "meta_whatsapp"
   | "email"
+  | "ai_calling"
   | "sms";
 
 export type JourneyStatusFilter = "all" | JourneyStatus;

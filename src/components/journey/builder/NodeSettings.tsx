@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useEffect, useState } from "react";
@@ -21,6 +20,7 @@ import {
   Bot,
   PanelRightClose,
   UserCheck,
+  PhoneCall,
 } from "lucide-react";
 
 import type {
@@ -30,6 +30,7 @@ import type {
   JourneyNodeType,
 } from "@/types/journey-builder";
 import WhatsAppTemplatePicker from "@/app/component/datafields/WhatsappTemplatePicker";
+import CallingSettings from "./CallingSettings";
 
 /* =========================================
    TYPES
@@ -101,6 +102,13 @@ const nodeMeta: Record<
     subtitle: "Send an SMS to the contact",
     icon: MessageSquareText,
     tone: "text-[var(--color-primary-dark)] bg-[var(--color-primary-lighter)]",
+  },
+
+  calling: {
+    title: "AI Call",
+    subtitle: "Call the contact with a voice agent",
+    icon: PhoneCall,
+    tone: "text-blue-600 bg-blue-50",
   },
 
   condition: {
@@ -357,6 +365,12 @@ export default function NodeSettings({
               <div className="mt-3 whitespace-pre-wrap rounded-lg bg-white p-3 text-[11px] leading-5 text-[#344258]">
                 {message}
               </div>
+            )}
+
+            {nodeType === "calling" && (
+              <p className="mt-3 text-[11px] text-[#536579]">
+                Voice agent: {String(config.agentName || "Not selected")}
+              </p>
             )}
 
             {nodeType === "delay" && (
@@ -834,6 +848,16 @@ export default function NodeSettings({
                   </div>
                 </div>
               </>
+            )}
+
+            {/* =================================
+                AI CALL SETTINGS
+            ================================= */}
+            {nodeType === "calling" && (
+              <CallingSettings
+                agentId={String(config.agentId ?? "")}
+                onSelect={(agentId, agentName) => setConfig({ agentId, agentName })}
+              />
             )}
 
             {/* =================================

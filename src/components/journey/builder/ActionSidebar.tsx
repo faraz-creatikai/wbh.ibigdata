@@ -1,4 +1,3 @@
-
 "use client";
 
 import { useMemo, useState } from "react";
@@ -22,6 +21,7 @@ import {
   PencilLine,
   PanelLeftClose,
   UserCheck,
+  PhoneCall,
 } from "lucide-react";
 
 import type { LucideIcon } from "lucide-react";
@@ -173,6 +173,19 @@ const actionItems: ActionItem[] = [
       account: "PROPERTY Sender ID",
       message:
         "Hi {{name}}, are you still interested in this property?",
+    },
+  },
+  {
+    id: "ai-call",
+    title: "AI Call",
+    description: "Call the lead with a voice agent",
+    type: "calling",
+    category: "communication",
+    icon: "phone",
+    color: "blue",
+    iconComponent: PhoneCall,
+    config: {
+      agentId: "",
     },
   },
   {

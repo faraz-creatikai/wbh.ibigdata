@@ -15,6 +15,7 @@ export type JourneyNodeType =
   | "assign"
   | "ai_agent"
   | "enrolled_leads"
+  | "calling"
   | "end";
 
 /* =========================================
@@ -67,6 +68,8 @@ export interface JourneyNodeConfig
   value?: string;
   assignee?: string;
   triggerEvent?: string;
+  agentId?: string;
+  agentName?: string;
 
   // AI Agent configuration
   model?: string;
@@ -78,16 +81,16 @@ export interface JourneyNodeConfig
   maxTokens?: number;
   // email config
   emailTemplateId?: string;
-emailTemplateName?: string;
-emailTemplateMedia?: {
-  kind: "image" | "video" | "document";
-  url: string;
-  urls: string[];
-  fileName: string;
-  count: number;
-} | null;
-templateId?: string;
-templateName?: string;
+  emailTemplateName?: string;
+  emailTemplateMedia?: {
+    kind: "image" | "video" | "document";
+    url: string;
+    urls: string[];
+    fileName: string;
+    count: number;
+  } | null;
+  templateId?: string;
+  templateName?: string;
 }
 
 /* =========================================

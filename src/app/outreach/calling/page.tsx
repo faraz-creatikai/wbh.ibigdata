@@ -64,6 +64,7 @@ import {
     isoToFlagEmoji,
 } from "@/app/utils/countryCodes"
 import { LeadBadges, LeadTrackingBar, useLeadTracking } from "@/app/component/outreach/LeadTracking"
+import { CallDetailsModal } from "@/app/component/outreach/calling/CallDetails"
 
 // =====================================================================
 // CUSTOMER LIST PAGINATION
@@ -1218,7 +1219,7 @@ export default function OutreachCallingPage() {
                         )}
                     </div>
 
-                    
+
 
                     {/* Scrollable Customer List */}
                     <div
@@ -1749,7 +1750,8 @@ export default function OutreachCallingPage() {
                                                     return (
                                                         <div
                                                             key={log.id}
-                                                            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 hover:border-[var(--color-primary-light)] transition-colors"
+                                                            onClick={() => setViewingCall(log)}
+                                                            className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-slate-200 bg-white p-4 hover:border-[var(--color-primary-light)] transition-colors cursor-pointer"
                                                         >
                                                             <div className="flex items-center gap-3 min-w-0">
                                                                 <span
@@ -1803,7 +1805,7 @@ export default function OutreachCallingPage() {
                                                                 className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-slate-50 px-3 py-1.5 text-xs font-bold text-slate-700 hover:border-[var(--color-primary-light)] hover:bg-[var(--color-primary-lighter)] hover:text-[var(--color-primary)] cursor-pointer"
                                                             >
                                                                 <FileText size={13} />
-                                                                Transcript
+                                                                {log.transcript?.length ? `${log.transcript.length} turns` : "View"}
                                                             </button>
                                                         </div>
                                                     )
@@ -2027,7 +2029,10 @@ export default function OutreachCallingPage() {
             )}
 
             {/* TRANSCRIPT MODAL */}
-            {viewingCall && (
+            {viewingCall && <CallDetailsModal call={viewingCall} onClose={() => setViewingCall(null)} />}
+
+            {/* TRANSCRIPT MODAL */}
+            {/*  {viewingCall && (
                 <div
                     className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 p-4 backdrop-blur-[1px]"
                     onClick={() => setViewingCall(null)}
@@ -2086,7 +2091,7 @@ export default function OutreachCallingPage() {
                         </div>
                     </div>
                 </div>
-            )}
+            )} */}
         </div>
     )
 }

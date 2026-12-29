@@ -1,4 +1,3 @@
-
 import Link from "next/link";
 import {
   Mail,
@@ -8,6 +7,7 @@ import {
   History,
   UserPlus,
   Eye,
+  PhoneCall,
 } from "lucide-react";
 import type { Journey, JourneyChannel } from "@/types/journey";
 import JourneyActions from "@/components/journey/JourneyActions";
@@ -60,6 +60,12 @@ const channelMeta: Record<
     shortLabel: "Email",
     icon: Mail,
     className: "bg-[#EEF3FF] text-[#4263B5]",
+  },
+  ai_calling: {
+    label: "AI Calling",
+    shortLabel: "AI Call",
+    icon: PhoneCall,
+    className: "bg-[#EAF2FF] text-[#2563EB]",
   },
   sms: {
     label: "SMS",
@@ -271,16 +277,7 @@ export default function JourneyTable({
                         <Eye size={14} />
                         <span>View</span>
                       </button>
-                      {/* Execution History */}
-                      <Link
-                        href={`/journey/${journey.id}/executions`}
-                        title="View Execution History"
-                        aria-label={`View execution history for ${journey.name}`}
-                        className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-[#DCE7EB] bg-white px-2.5 text-[11px] font-semibold text-[#168B83] transition hover:border-[#168B83] hover:bg-[#EAF8F6]"
-                      >
-                        <History size={14} />
-                        <span>History</span>
-                      </Link>
+                     
 
                       {/* Existing Journey Actions */}
                       <JourneyActions
